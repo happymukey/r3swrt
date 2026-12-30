@@ -1,0 +1,334 @@
+name: Build r3swrt (NanoPi R3S)
+
+# Based on friendlyarm/Actions-FriendlyWrt .github/workflows/build.yml
+# (commit 49ede54231e024a7ba10451c52b33b1c5f6eb21f), narrowed to a single
+# target: NanoPi R3S (RK3566), FriendlyWrt 25.12, non-docker.
+# Hardware bottom layer (kernel, U-Boot, rkbin, device config, sd-fuse)
+# is taken unchanged from friendlyarm/friendlywrt_manifests rk3566.xml.
+# The only additions are scripts/inject-packages.sh and
+# configs/07-r3swrt (OpenClash, AdGuard Home, Lucky, WireGuard,
+# OpenVPN server).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  prepare_release:
+    runs-on: ubuntu-22.04
+    steps:
+    - name: Get release tag
+      id: release_tag
+      run: |
+        release_tag="r3swrt-$(date +%Y-%m-%d-%H%M)"
+        echo "release_tag=$release_tag" >> $GITHUB_OUTPUT
+
+    - name: Create empty release
+      id: release
+      uses: softprops/action-gh-release@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        tag_name: ${{ steps.release_tag.outputs.release_tag }}
+        draft: false
+        prerelease: false
+    outputs:
+      release_tag: ${{ steps.release_tag.outputs.release_tag }}
+      upload_url: ${{ steps.release.outputs.upload_url }}
+
+  build_friendlywrt:
+    needs: prepare_release
+    runs-on: ubuntu-22.04
+    steps:
+    - name: Checkout r3swrt
+      uses: actions/checkout@v4
+
+    - name: Initialization environment
+      env:
+        DEBIAN_FRONTEND: noninteractive
+      run: |
+        sudo rm -rf /etc/apt/sources.list.d
+        wget https://raw.githubusercontent.com/friendlyarm/build-env-on-ubuntu-bionic/master/install.sh
+        sed -i -e 's/^apt-get -y install openjdk-8-jdk/# apt-get -y install openjdk-8-jdk/g' install.sh
+        sed -i -e 's/^\[ -d fa-toolchain \]/# [ -d fa-toolchain ]/g' install.sh
+        sed -i -e 's/^(cat fa-toolchain/# (cat fa-toolchain/g' install.sh
+        sed -i -e 's/^(tar xf fa-toolchain/# (tar xf fa-toolchain/g' install.sh
+        sudo -E bash ./install.sh
+        git config --global user.name 'GitHub Actions'
+        git config --global user.email 'noreply@github.com'
+        git config --global color.ui false
+        git clone https://github.com/friendlyarm/repo
+        sudo -E cp repo/repo /usr/bin/
+        mkdir -p ./artifact
+        sudo swapoff -a || true
+        sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk /usr/local/share/boost /opt/ghc 2>/dev/null || true
+        echo "cores: $(nproc)"
+
+    - name: Download source
+      run: |
+        mkdir project
+        cd project
+        repo init --depth=1 -u https://github.com/friendlyarm/friendlywrt_manifests -b master-v25.12 \
+                -m rk3566.xml --repo-url=https://github.com/friendlyarm/repo --no-clone-bundle
+
+        repo sync -c friendlywrt --no-clone-bundle
+        repo sync -c configs --no-clone-bundle
+        repo sync -c device/common --no-clone-bundle
+        repo sync -c device/friendlyelec --no-clone-bundle
+        repo sync -c scripts --no-clone-bundle
+        repo sync -c scripts/sd-fuse --no-clone-bundle
+        repo sync -c toolchain --no-clone-bundle
+
+    - name: Apply r3swrt customizations
+      env:
+        R3SWRT_ROOT: ${{ github.workspace }}
+      run: |
+        cd project
+        source ../scripts/inject-packages.sh
+
+    - name: Prepare dot config and feeds
+      run: |
+        cd project
+        cat > .current_config.mk <<EOL
+        . device/friendlyelec/rk3399/base.mk
+        TARGET_IMAGE_DIRNAME=friendlywrt25
+        TARGET_FRIENDLYWRT_CONFIG=rockchip
+        EOL
+        DEBUG_DOT_CONFIG=1 ./build.sh friendlywrt
+
+    - name: Verify required packages are selected
+      run: |
+        bash scripts/verify-config.sh project/friendlywrt/.config
+
+    - name: Download package
+      run: |
+        cd project/friendlywrt
+        make download -j8
+        find dl -size -1024c -exec ls -l {} \;
+        find dl -size -1024c -exec rm -f {} \;
+
+    - name: Compile friendlyWrt
+      id: compile
+      continue-on-error: true
+      run: |
+        cd project/friendlywrt
+        if ! make -j$(nproc); then
+          echo "::warning::parallel build failed, retrying with V=s"
+          make -j1 V=s
+        fi
+
+    - name: Check the result and try again
+      if: steps.compile.outcome == 'failure'
+      run: |
+        cd project/friendlywrt
+        make -j1 V=s
+
+    - name: Create rootfs package
+      id: create_rootfs_package
+      run: |
+        cd project
+        source .current_config.mk
+        rootfs_filename="rootfs-r3swrt-25.12.tgz"
+        tar czf ../artifact/${rootfs_filename} ${FRIENDLYWRT_SRC}/${FRIENDLYWRT_ROOTFS} \
+              ${FRIENDLYWRT_SRC}/${FRIENDLYWRT_PACKAGE_DIR}
+        echo "rootfs_filename=$rootfs_filename" >> $GITHUB_OUTPUT
+
+    - name: Create host package-manager bundle
+      id: create_host_pm_package
+      run: |
+        cd project
+        source .current_config.mk
+        PM_BIN=
+        [ -f ${FRIENDLYWRT_SRC}/staging_dir/host/bin/apk ]  && PM_BIN=${FRIENDLYWRT_SRC}/staging_dir/host/bin/apk
+        [ -f ${FRIENDLYWRT_SRC}/staging_dir/host/bin/opkg ] && PM_BIN=${FRIENDLYWRT_SRC}/staging_dir/host/bin/opkg
+        if [ -z "$PM_BIN" ]; then
+          echo "ERROR: neither apk nor opkg found under ${FRIENDLYWRT_SRC}/staging_dir/host/bin/"
+          exit 1
+        fi
+        echo "Detected host package manager: $PM_BIN"
+        host_pm_filename="host-pm-25.12.tgz"
+        tar czf ../artifact/${host_pm_filename} "$PM_BIN"
+        echo "host_pm_filename=$host_pm_filename" >> $GITHUB_OUTPUT
+
+    - name: Upload rootfs package
+      uses: svenstaro/upload-release-action@v2
+      with:
+        repo_token: ${{ secrets.GITHUB_TOKEN }}
+        file: ./artifact/${{ steps.create_rootfs_package.outputs.rootfs_filename }}
+        asset_name: ${{ steps.create_rootfs_package.outputs.rootfs_filename }}
+        tag: ${{ needs.prepare_release.outputs.release_tag }}
+        overwrite: true
+
+    - name: Upload host package-manager bundle
+      uses: svenstaro/upload-release-action@v2
+      with:
+        repo_token: ${{ secrets.GITHUB_TOKEN }}
+        file: ./artifact/${{ steps.create_host_pm_package.outputs.host_pm_filename }}
+        asset_name: ${{ steps.create_host_pm_package.outputs.host_pm_filename }}
+        tag: ${{ needs.prepare_release.outputs.release_tag }}
+        overwrite: true
+
+  build_img:
+    needs: [prepare_release, build_friendlywrt]
+    runs-on: ubuntu-22.04
+    steps:
+    - name: Checkout r3swrt
+      uses: actions/checkout@v4
+
+    - name: Initialization environment
+      env:
+        DEBIAN_FRONTEND: noninteractive
+      run: |
+        sudo rm -rf /etc/apt/sources.list.d
+        wget https://raw.githubusercontent.com/friendlyarm/build-env-on-ubuntu-bionic/master/install.sh
+        sed -i -e 's/^apt-get -y install openjdk-8-jdk/# apt-get -y install openjdk-8-jdk/g' install.sh
+        sed -i -e 's/^\[ -d fa-toolchain \]/# [ -d fa-toolchain ]/g' install.sh
+        sed -i -e 's/^(cat fa-toolchain/# (cat fa-toolchain/g' install.sh
+        sed -i -e 's/^(tar xf fa-toolchain/# (tar xf fa-toolchain/g' install.sh
+        sudo -E bash ./install.sh
+        git config --global user.name 'GitHub Actions'
+        git config --global user.email 'noreply@github.com'
+        git config --global color.ui false
+        git clone https://github.com/friendlyarm/repo
+        sudo -E cp repo/repo /usr/bin/
+        mkdir -p ./artifact
+        sudo swapoff -a || true
+        sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk /usr/local/share/boost /opt/ghc 2>/dev/null || true
+        echo "cores: $(nproc)"
+
+    - name: Download source
+      run: |
+        mkdir project
+        cd project
+        repo init --depth=1 -u https://github.com/friendlyarm/friendlywrt_manifests -b master-v25.12 \
+                -m rk3566.xml --repo-url=https://github.com/friendlyarm/repo --no-clone-bundle
+
+        repo sync -c kernel --no-clone-bundle
+        repo sync -c u-boot --no-clone-bundle
+        repo sync -c rkbin --no-clone-bundle
+        repo sync -c configs --no-clone-bundle
+        repo sync -c device/common --no-clone-bundle
+        repo sync -c device/friendlyelec --no-clone-bundle
+        repo sync -c scripts --no-clone-bundle
+        repo sync -c scripts/sd-fuse --no-clone-bundle
+        repo sync -c toolchain --no-clone-bundle
+
+    - name: Download r3swrt rootfs
+      uses: robinraju/release-downloader@v1.6
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        repository: ${{ github.repository }}
+        tag: ${{ needs.prepare_release.outputs.release_tag }}
+        fileName: "rootfs-r3swrt-25.12.tgz"
+
+    - name: Download host package-manager bundle
+      uses: robinraju/release-downloader@v1.6
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        repository: ${{ github.repository }}
+        tag: ${{ needs.prepare_release.outputs.release_tag }}
+        fileName: "host-pm-25.12.tgz"
+
+    - name: Prepare config
+      id: config
+      run: |
+        cd project
+        IMG_FILE=R3S-Series-r3swrt-25.12.img
+        TGZ_FILE=images-R3S-Series-r3swrt-25.12.tgz
+        cat > .current_config.mk <<EOL
+        . device/friendlyelec/rk3566/base.mk
+        TARGET_IMAGE_DIRNAME=friendlywrt25
+        TARGET_FRIENDLYWRT_CONFIG=rockchip
+        TARGET_SD_RAW_FILENAME=${IMG_FILE}
+        EOL
+        echo "img_filename=$IMG_FILE" >> $GITHUB_OUTPUT
+        echo "archive_filename=$TGZ_FILE" >> $GITHUB_OUTPUT
+
+    - name: Unpack r3swrt rootfs
+      run: |
+        cd project
+        tar xzf "../rootfs-r3swrt-25.12.tgz"
+
+    - name: Unpack host package-manager bundle
+      run: |
+        cd project
+        tar xzf "../host-pm-25.12.tgz"
+
+    - name: Compile uboot and kernel
+      run: |
+        cd project
+        ./build.sh uboot
+        ./build.sh kernel
+
+    - name: Build sd image
+      id: build_sd_image
+      run: |
+        cd project
+        ./build.sh sd-img
+        mv out/${{ steps.config.outputs.img_filename }} ../artifact/
+
+        pushd scripts/sd-fuse/ > /dev/null
+        if [ ! -d "friendlywrt25" ]; then
+            echo "ERROR: image directory friendlywrt25 not found under scripts/sd-fuse/"
+            ls -la
+            exit 1
+        fi
+        mv "friendlywrt25" "friendlywrt25-rk3566"
+        tar czf "${{ steps.config.outputs.archive_filename }}" "friendlywrt25-rk3566"
+        mv ${{ steps.config.outputs.archive_filename }} ../../../artifact/
+        popd > /dev/null
+
+        cd ../artifact/
+        gzip *.img
+        sha256sum * > SHA256SUMS.txt
+        cat SHA256SUMS.txt
+
+    - name: Upload images tgz to release
+      uses: svenstaro/upload-release-action@v2
+      with:
+        repo_token: ${{ secrets.GITHUB_TOKEN }}
+        file: ./artifact/${{ steps.config.outputs.archive_filename }}
+        asset_name: ${{ steps.config.outputs.archive_filename }}
+        tag: ${{ needs.prepare_release.outputs.release_tag }}
+        overwrite: true
+
+    - name: Upload img.gz to release
+      uses: svenstaro/upload-release-action@v2
+      with:
+        repo_token: ${{ secrets.GITHUB_TOKEN }}
+        file: ./artifact/${{ steps.config.outputs.img_filename }}.gz
+        asset_name: ${{ steps.config.outputs.img_filename }}.gz
+        tag: ${{ needs.prepare_release.outputs.release_tag }}
+        overwrite: true
+
+    - name: Upload checksums to release
+      uses: svenstaro/upload-release-action@v2
+      with:
+        repo_token: ${{ secrets.GITHUB_TOKEN }}
+        file: ./artifact/SHA256SUMS.txt
+        asset_name: SHA256SUMS.txt
+        tag: ${{ needs.prepare_release.outputs.release_tag }}
+        overwrite: true
+
+  cleanup_intermediate_assets:
+    needs: [prepare_release, build_img]
+    runs-on: ubuntu-22.04
+    steps:
+    - name: Delete intermediate assets from release
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        RELEASE_TAG: ${{ needs.prepare_release.outputs.release_tag }}
+      run: |
+        gh release view "$RELEASE_TAG" \
+          --repo "$GITHUB_REPOSITORY" \
+          --json assets \
+          --jq '.assets[] | select(.name | startswith("rootfs-r3swrt-") or startswith("host-pm-")) | .name' \
+        | while read -r asset; do
+            [ -z "$asset" ] && continue
+            echo "Deleting asset: $asset"
+            gh release delete-asset "$RELEASE_TAG" "$asset" --yes --repo "$GITHUB_REPOSITORY"
+          done
