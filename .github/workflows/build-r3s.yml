@@ -102,16 +102,22 @@ jobs:
       run: |
         bash scripts/verify-config.sh project/friendlywrt/.config
 
-    - name: Restore ccache and download cache
-      uses: actions/cache@v4
+    # Cache layout ported from happymukey/AutoBuildFriendlyWrt:
+    # ccache lives in friendlywrt/.ccache, go-mod-cache is excluded
+    # (stale Go modules break rebuilds), save runs even on failure.
+    - name: Restore dl and ccache
+      uses: actions/cache/restore@v4
       with:
         path: |
-          ~/.ccache
           project/friendlywrt/dl
-        key: r3swrt-25.12-${{ hashFiles('configs/07-r3swrt') }}-${{ github.run_id }}
+          !project/friendlywrt/dl/go-mod-cache
+          project/friendlywrt/.ccache
+        key: r3swrt-25.12-fast-${{ github.run_id }}
         restore-keys: |
-          r3swrt-25.12-${{ hashFiles('configs/07-r3swrt') }}-
-          r3swrt-25.12-
+          r3swrt-25.12-fast-
+
+    - name: Clear restored go-mod-cache
+      run: rm -rf project/friendlywrt/dl/go-mod-cache
 
     - name: Download package
       run: |
@@ -128,7 +134,7 @@ jobs:
       id: compile
       timeout-minutes: 300
       env:
-        CCACHE_DIR: /home/runner/.ccache
+        CCACHE_DIR: ${{ github.workspace }}/project/friendlywrt/.ccache
       run: |
         cd project/friendlywrt
         if ! make -j$(nproc); then
@@ -137,6 +143,24 @@ jobs:
           exit 1
         fi
         ccache -s || true
+
+    - name: Trim ccache
+      if: always()
+      run: |
+        if [ -d project/friendlywrt/.ccache ] && command -v ccache >/dev/null 2>&1; then
+          CCACHE_DIR="$PWD/project/friendlywrt/.ccache" ccache -M 3G
+          CCACHE_DIR="$PWD/project/friendlywrt/.ccache" ccache -s || true
+        fi
+
+    - name: Save dl and ccache
+      if: always()
+      uses: actions/cache/save@v4
+      with:
+        path: |
+          project/friendlywrt/dl
+          !project/friendlywrt/dl/go-mod-cache
+          project/friendlywrt/.ccache
+        key: r3swrt-25.12-fast-${{ github.run_id }}
 
     - name: Create rootfs package
       id: create_rootfs_package
