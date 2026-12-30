@@ -1,0 +1,41 @@
+# r3swrt package selection.
+# Appended as configs/rockchip/07-r3swrt during the build.
+# Hardware/kernel/U-Boot/device configuration is NOT changed here:
+# it comes unchanged from friendlyarm/friendlywrt_manifests (rk3566.xml,
+# master-v25.12) and friendlyarm/Actions-FriendlyWrt.
+
+# --- OpenClash (vernesong/OpenClash, dev branch) ---
+CONFIG_PACKAGE_luci-app-openclash=y
+CONFIG_PACKAGE_luci-compat=y
+CONFIG_PACKAGE_kmod-tun=y
+CONFIG_PACKAGE_kmod-inet-diag=y
+CONFIG_PACKAGE_bash=y
+CONFIG_PACKAGE_curl=y
+CONFIG_PACKAGE_ca-bundle=y
+CONFIG_PACKAGE_unzip=y
+CONFIG_PACKAGE_ruby=y
+CONFIG_PACKAGE_ruby-yaml=y
+
+# --- AdGuard Home ---
+# Core binary from the official OpenWrt packages feed, LuCI panel from
+# kenzok78/luci-app-adguardhome (ImmortalWrt 24.10+/25.12 maintained fork
+# of rufengsuixing/luci-app-adguardhome).
+CONFIG_PACKAGE_adguardhome=y
+CONFIG_PACKAGE_luci-app-adguardhome=y
+
+# --- Lucky (gdy666/luci-app-lucky: lucky core + LuCI panel) ---
+CONFIG_PACKAGE_lucky=y
+CONFIG_PACKAGE_luci-app-lucky=y
+CONFIG_PACKAGE_luci-i18n-lucky-zh-cn=y
+
+# --- WireGuard (server + client, LuCI protocol handler) ---
+CONFIG_PACKAGE_kmod-wireguard=y
+CONFIG_PACKAGE_wireguard-tools=y
+CONFIG_PACKAGE_luci-proto-wireguard=y
+CONFIG_PACKAGE_qrencode=y
+
+# --- OpenVPN server ---
+CONFIG_PACKAGE_openvpn-openssl=y
+CONFIG_PACKAGE_openvpn-easy-rsa=y
+CONFIG_PACKAGE_luci-app-openvpn=y
+CONFIG_PACKAGE_luci-i18n-openvpn-zh-cn=y
