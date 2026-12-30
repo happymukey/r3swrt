@@ -102,6 +102,17 @@ jobs:
       run: |
         bash scripts/verify-config.sh project/friendlywrt/.config
 
+    - name: Restore ccache and download cache
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.ccache
+          project/friendlywrt/dl
+        key: r3swrt-25.12-${{ hashFiles('configs/07-r3swrt') }}-${{ github.run_id }}
+        restore-keys: |
+          r3swrt-25.12-${{ hashFiles('configs/07-r3swrt') }}-
+          r3swrt-25.12-
+
     - name: Download package
       run: |
         cd project/friendlywrt
@@ -109,21 +120,23 @@ jobs:
         find dl -size -1024c -exec ls -l {} \;
         find dl -size -1024c -exec rm -f {} \;
 
+    # No single-thread full retry: on GitHub-hosted runners a job is
+    # terminated at 6 hours, and make -j1 cannot finish FriendlyWrt in
+    # that budget. Fail fast instead; a bounded verbose rerun (which
+    # resumes incrementally) surfaces the actual error in the log.
     - name: Compile friendlyWrt
       id: compile
-      continue-on-error: true
+      timeout-minutes: 300
+      env:
+        CCACHE_DIR: /home/runner/.ccache
       run: |
         cd project/friendlywrt
         if ! make -j$(nproc); then
-          echo "::warning::parallel build failed, retrying with V=s"
-          make -j1 V=s
+          echo "::error::parallel build failed; bounded verbose rerun to surface the error"
+          timeout 1200 make -j1 V=s || true
+          exit 1
         fi
-
-    - name: Check the result and try again
-      if: steps.compile.outcome == 'failure'
-      run: |
-        cd project/friendlywrt
-        make -j1 V=s
+        ccache -s || true
 
     - name: Create rootfs package
       id: create_rootfs_package
