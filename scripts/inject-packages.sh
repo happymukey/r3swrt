@@ -19,6 +19,50 @@ sed -i -e '/CONFIG_MAKE_TOOLCHAIN=y/d' configs/rockchip/01-nanopi
 sed -i -e 's/CONFIG_IB=y/# CONFIG_IB is not set/g' configs/rockchip/01-nanopi
 sed -i -e 's/CONFIG_SDK=y/# CONFIG_SDK is not set/g' configs/rockchip/01-nanopi
 
+
+# --- fast build pruning -----------------------------------------------------
+# Ported from happymukey/AutoBuildFriendlyWrt scripts/custome_config.sh
+# (fast_build, proven to finish rootfs in ~2h36m on GitHub-hosted runners,
+# vs full builds cancelled at the 6h job limit). Only unselected kmods,
+# the LLVM BPF toolchain and unused default userspace packages are pruned;
+# R3S drivers and selected packages are unaffected. Hardware bottom layer
+# (kernel, U-Boot, DTS, device config) is not touched.
+PRUNE_PKGS=(
+    adblock aria2 aria2-openssl collectd ddns-scripts ddns-scripts-services
+    hd-idle minidlna miniupnpd miniupnpd-nftables nlbwmon samba4-libs
+    samba4-server smartdns sqm-scripts vsftpd watchcat
+    luci-app-adblock luci-app-aria2 luci-app-commands luci-app-ddns
+    luci-app-hd-idle luci-app-minidlna luci-app-nlbwmon luci-app-samba4
+    luci-app-smartdns luci-app-sqm luci-app-statistics luci-app-upnp
+    luci-app-watchcat luci-theme-material luci-theme-openwrt-2020
+)
+if [ -f configs/rockchip/01-nanopi ]; then
+    for pkg in "${PRUNE_PKGS[@]}"; do
+        sed -i -E "/^CONFIG_PACKAGE_${pkg}(=y| is not set)?$/d" configs/rockchip/01-nanopi
+        sed -i -E "/^# CONFIG_PACKAGE_${pkg} is not set$/d" configs/rockchip/01-nanopi
+    done
+    sed -i -E '/^#? ?CONFIG_PACKAGE_collectd-mod-/d' configs/rockchip/01-nanopi
+    sed -i -E '/^CONFIG_ALL_KMODS=y$/d' configs/rockchip/01-nanopi
+    sed -i -E '/^CONFIG_ALL_NONSHARED=y$/d' configs/rockchip/01-nanopi
+    sed -i -E '/^CONFIG_BPF_TOOLCHAIN_BUILD_LLVM=y$/d' configs/rockchip/01-nanopi
+    sed -i -E '/^CONFIG_HAS_BPF_TOOLCHAIN=y$/d' configs/rockchip/01-nanopi
+    sed -i -E '/^CONFIG_NEED_BPF_TOOLCHAIN=y$/d' configs/rockchip/01-nanopi
+    sed -i -E '/^CONFIG_USE_LLVM_BUILD=y$/d' configs/rockchip/01-nanopi
+    sed -i -E '/^CONFIG_SDK_LLVM_BPF=y$/d' configs/rockchip/01-nanopi
+fi
+if [ -f configs/rockchip/02-luci_lang ]; then
+    sed -i -E '/^CONFIG_LUCI_LANG_/ { /zh_Hans=y$/! { /en=y$/! d } }' configs/rockchip/02-luci_lang
+fi
+if [ -f configs/rockchip/03-custom ]; then
+    sed -i -E '/^#? ?CONFIG_PACKAGE_luci-app-diskman/d' configs/rockchip/03-custom
+    sed -i -E '/^#? ?CONFIG_PACKAGE_luci-i18n-diskman-zh-cn/d' configs/rockchip/03-custom
+    sed -i -E '/^#? ?CONFIG_PACKAGE_smartmontools(=y| is not set)?$/d' configs/rockchip/03-custom
+fi
+if [ -f scripts/mk-friendlywrt.sh ]; then
+    sed -i -E 's|^([[:space:]]*)(echo[[:space:]]+CONFIG_ALL_KMODS=y[[:space:]]*>>[[:space:]]*\.config)|\1# \2|' scripts/mk-friendlywrt.sh
+fi
+echo "r3swrt: fast-build pruning applied"
+
 # --- third-party package sources -------------------------------------------
 PKG_DIR=friendlywrt/package/r3swrt
 mkdir -p "$PKG_DIR"
