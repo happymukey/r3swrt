@@ -79,8 +79,26 @@ clone_pkg() {
 clone_pkg https://github.com/vernesong/OpenClash.git dev "$PKG_DIR/OpenClash"
 # Lucky: official core + LuCI panel, supports 25.12/APK.
 clone_pkg https://github.com/gdy666/luci-app-lucky.git main "$PKG_DIR/lucky-src"
-# AdGuard Home LuCI panel (core binary comes from the packages feed).
-clone_pkg https://github.com/kenzok78/luci-app-adguardhome.git main "$PKG_DIR/luci-app-adguardhome"
+# AdGuard Home + OpenVPN server LuCI panels from ImmortalWrt luci
+# (openwrt-25.12), the same source happymukey/AutoBuildFriendlyWrt uses
+# for its FriendlyWrt builds. Core binaries come from the packages feed.
+if [ ! -d "$PKG_DIR/luci-app-adguardhome" ]; then
+    rm -rf /tmp/immortalwrt-luci
+    git clone --depth 1 --filter=blob:none --sparse -b openwrt-25.12 \
+        https://github.com/immortalwrt/luci.git /tmp/immortalwrt-luci
+    git -C /tmp/immortalwrt-luci sparse-checkout set \
+        applications/luci-app-adguardhome applications/luci-app-openvpn-server
+    for app in luci-app-adguardhome luci-app-openvpn-server; do
+        cp -a "/tmp/immortalwrt-luci/applications/$app" "$PKG_DIR/$app"
+        sed -i 's|include \.\./\.\./luci\.mk|include $(TOPDIR)/feeds/luci/luci.mk|g' \
+            "$PKG_DIR/$app/Makefile"
+    done
+    # Avoid apk file-ownership conflict with openvpn-openssl
+    # (both ship /etc/config/openvpn).
+    rm -f "$PKG_DIR/luci-app-openvpn-server/root/etc/config/openvpn"
+    echo "r3swrt: immortalwrt/luci @ $(git -C /tmp/immortalwrt-luci rev-parse --short HEAD)"
+    rm -rf /tmp/immortalwrt-luci
+fi
 
 # --- package selection ------------------------------------------------------
 # $R3SWRT_ROOT is the r3swrt repository checkout (set by the workflow).
