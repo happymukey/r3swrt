@@ -100,6 +100,48 @@ if [ ! -d "$PKG_DIR/luci-app-adguardhome" ]; then
     rm -rf /tmp/immortalwrt-luci
 fi
 
+
+# --- software synced from happymukey/AutoBuildImmortalWrt friendly branch ---
+# Aurora theme + config (eamonxg), same as friendly branch enables.
+clone_pkg https://github.com/eamonxg/luci-theme-aurora.git master "$PKG_DIR/luci-theme-aurora"
+clone_pkg https://github.com/eamonxg/luci-app-aurora-config.git master "$PKG_DIR/luci-app-aurora-config"
+# rtp2httpd + vlmcsd LuCI apps from immortalwrt/luci, cores from
+# immortalwrt/packages (friendly branch enables rtp2httpd and vlmcsd i18n).
+if [ ! -d "$PKG_DIR/luci-app-rtp2httpd" ]; then
+    rm -rf /tmp/immortalwrt-luci2 /tmp/immortalwrt-packages
+    git clone --depth 1 --filter=blob:none --sparse -b openwrt-25.12 \
+        https://github.com/immortalwrt/luci.git /tmp/immortalwrt-luci2
+    git -C /tmp/immortalwrt-luci2 sparse-checkout set \
+        applications/luci-app-rtp2httpd applications/luci-app-vlmcsd
+    for app in luci-app-rtp2httpd luci-app-vlmcsd; do
+        cp -a "/tmp/immortalwrt-luci2/applications/$app" "$PKG_DIR/$app"
+        sed -i 's|include \.\./\.\./luci\.mk|include $(TOPDIR)/feeds/luci/luci.mk|g' \
+            "$PKG_DIR/$app/Makefile"
+    done
+    git clone --depth 1 --filter=blob:none --sparse -b openwrt-25.12 \
+        https://github.com/immortalwrt/packages.git /tmp/immortalwrt-packages
+    git -C /tmp/immortalwrt-packages sparse-checkout set net/rtp2httpd net/vlmcsd
+    cp -a /tmp/immortalwrt-packages/net/rtp2httpd "$PKG_DIR/rtp2httpd"
+    cp -a /tmp/immortalwrt-packages/net/vlmcsd "$PKG_DIR/vlmcsd"
+    echo "r3swrt: immortalwrt rtp2httpd/vlmcsd synced"
+    rm -rf /tmp/immortalwrt-luci2 /tmp/immortalwrt-packages
+fi
+# OpenClash Mihomo Smart core + Geo data preinstalled, as friendly branch.
+mkdir -p friendlywrt/files/etc/openclash/core
+if [ ! -f friendlywrt/files/etc/openclash/core/clash_meta ]; then
+    curl -fsSL --retry 5 --retry-delay 3 \
+        https://raw.githubusercontent.com/vernesong/OpenClash/core/master/smart/clash-linux-arm64.tar.gz \
+        | tar xOz > friendlywrt/files/etc/openclash/core/clash_meta
+    chmod +x friendlywrt/files/etc/openclash/core/clash_meta
+    curl -fsSL --retry 5 --retry-delay 3 \
+        https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat \
+        -o friendlywrt/files/etc/openclash/GeoIP.dat
+    curl -fsSL --retry 5 --retry-delay 3 \
+        https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat \
+        -o friendlywrt/files/etc/openclash/GeoSite.dat
+    echo "r3swrt: OpenClash smart core + Geo data preinstalled"
+fi
+
 # --- package selection ------------------------------------------------------
 # $R3SWRT_ROOT is the r3swrt repository checkout (set by the workflow).
 cp "$R3SWRT_ROOT/configs/07-r3swrt" configs/rockchip/07-r3swrt
