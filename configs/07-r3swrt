@@ -44,8 +44,6 @@ CONFIG_PACKAGE_luci-i18n-openvpn-server-zh-cn=y
 
 # --- synced from AutoBuildImmortalWrt friendly branch ---
 CONFIG_PACKAGE_luci-theme-aurora=y
-CONFIG_PACKAGE_luci-app-aurora-config=y
-CONFIG_PACKAGE_luci-i18n-aurora-config-zh-cn=y
 CONFIG_PACKAGE_luci-theme-argon=y
 CONFIG_PACKAGE_luci-app-rtp2httpd=y
 CONFIG_PACKAGE_luci-i18n-rtp2httpd-zh-cn=y
