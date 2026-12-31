@@ -6,18 +6,39 @@ set -euo pipefail
 
 CONFIG="${1:?usage: verify-config.sh <friendlywrt/.config>}"
 
+# Compiled tier 3/4: kernel modules must match the vendor 6.1 kernel.
 REQUIRED="
+kmod-tun
+kmod-inet-diag
+kmod-nft-tproxy
+kmod-wireguard
+luci-compat
+ip-full
+"
+
+# Tier 1/2 packages are injected prebuilt in build_img; if defconfig
+# pulled any of them back into the compile, fail now (that is the
+# slow path this scheme exists to avoid).
+INJECTED="
 luci-app-openclash
+ruby
 adguardhome
 luci-app-adguardhome
 lucky
 luci-app-lucky
-kmod-wireguard
 wireguard-tools
 luci-proto-wireguard
 openvpn-openssl
-openvpn-easy-rsa
 luci-app-openvpn-server
+luci-theme-aurora
+luci-theme-argon
+luci-app-rtp2httpd
+luci-app-vlmcsd
+luci-app-ttyd
+ttyd
+git
+vim-full
+iperf3
 "
 
 missing=0
@@ -27,6 +48,15 @@ for pkg in $REQUIRED; do
     else
         echo "MISSING $pkg (not =y in $CONFIG)"
         missing=1
+    fi
+done
+
+for pkg in $INJECTED; do
+    if grep -qx "CONFIG_PACKAGE_${pkg}=y" "$CONFIG"; then
+        echo "REVIVED $pkg (prebuilt-injected package back in compile config)" >&2
+        missing=1
+    else
+        echo "OK      $pkg not compiled (prebuilt injection)"
     fi
 done
 

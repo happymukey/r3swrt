@@ -1,59 +1,60 @@
-# r3swrt package selection.
+# r3swrt package selection (layered prebuilt scheme, 2026-12-31).
 # Appended as configs/rockchip/07-r3swrt during the build.
 # Hardware/kernel/U-Boot/device configuration is NOT changed here:
 # it comes unchanged from friendlyarm/friendlywrt_manifests (rk3566.xml,
 # master-v25.12) and friendlyarm/Actions-FriendlyWrt.
+#
+# Only tier 3/4 packages are compiled: base system (from 01-nanopi)
+# plus the kernel modules below, which must match the vendor 6.1
+# kernel. Tier 1/2 userspace (OpenClash, AdGuard Home, Lucky,
+# WireGuard/OpenVPN userland, rtp2httpd, vlmcsd, themes, ttyd, git,
+# vim, ...) is installed from prebuilt .apk packages in the build_img
+# job by scripts/inject-prebuilt.sh and is explicitly disabled here
+# so defconfig cannot pull it back into the compile.
 
-# --- OpenClash (vernesong/OpenClash, dev branch) ---
-CONFIG_PACKAGE_luci-app-openclash=y
-CONFIG_PACKAGE_luci-compat=y
+# --- compiled: kernel modules for the vendor kernel ---
 CONFIG_PACKAGE_kmod-tun=y
 CONFIG_PACKAGE_kmod-inet-diag=y
 CONFIG_PACKAGE_kmod-nft-tproxy=y
+CONFIG_PACKAGE_kmod-wireguard=y
+# --- compiled: base LuCI/networking pieces vendor patches may touch ---
+CONFIG_PACKAGE_luci-compat=y
 CONFIG_PACKAGE_ip-full=y
 CONFIG_PACKAGE_bash=y
 CONFIG_PACKAGE_curl=y
-CONFIG_PACKAGE_ca-bundle=y
 CONFIG_PACKAGE_unzip=y
-CONFIG_PACKAGE_ruby=y
-CONFIG_PACKAGE_ruby-yaml=y
 
-# --- AdGuard Home ---
-# Core binary from the official OpenWrt packages feed, LuCI panel from
-# immortalwrt/luci openwrt-25.12 (same source as AutoBuildFriendlyWrt).
-CONFIG_PACKAGE_adguardhome=y
-CONFIG_PACKAGE_luci-app-adguardhome=y
-CONFIG_PACKAGE_luci-i18n-adguardhome-zh-cn=y
-
-# --- Lucky (gdy666/luci-app-lucky: lucky core + LuCI panel) ---
-CONFIG_PACKAGE_lucky=y
-CONFIG_PACKAGE_luci-app-lucky=y
-CONFIG_PACKAGE_luci-i18n-lucky-zh-cn=y
-
-# --- WireGuard (server + client, LuCI protocol handler) ---
-CONFIG_PACKAGE_kmod-wireguard=y
-CONFIG_PACKAGE_wireguard-tools=y
-CONFIG_PACKAGE_luci-proto-wireguard=y
-CONFIG_PACKAGE_qrencode=y
-
-# --- OpenVPN server ---
-CONFIG_PACKAGE_openvpn-openssl=y
-CONFIG_PACKAGE_openvpn-easy-rsa=y
-CONFIG_PACKAGE_luci-app-openvpn-server=y
-CONFIG_PACKAGE_luci-i18n-openvpn-server-zh-cn=y
-
-# --- synced from AutoBuildImmortalWrt friendly branch ---
-CONFIG_PACKAGE_luci-theme-aurora=y
-CONFIG_PACKAGE_luci-theme-argon=y
-CONFIG_PACKAGE_luci-app-rtp2httpd=y
-CONFIG_PACKAGE_luci-i18n-rtp2httpd-zh-cn=y
-CONFIG_PACKAGE_luci-app-vlmcsd=y
-CONFIG_PACKAGE_luci-i18n-vlmcsd-zh-cn=y
-CONFIG_PACKAGE_luci-app-ttyd=y
-CONFIG_PACKAGE_luci-i18n-ttyd-zh-cn=y
-CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
-CONFIG_PACKAGE_luci-i18n-package-manager-zh-cn=y
-CONFIG_PACKAGE_openssh-sftp-server=y
+# --- injected prebuilt, explicitly not compiled ---
+# CONFIG_PACKAGE_luci-app-openclash is not set
+# CONFIG_PACKAGE_ruby is not set
+# CONFIG_PACKAGE_ruby-yaml is not set
+# CONFIG_PACKAGE_adguardhome is not set
+# CONFIG_PACKAGE_luci-app-adguardhome is not set
+# CONFIG_PACKAGE_lucky is not set
+# CONFIG_PACKAGE_luci-app-lucky is not set
+# CONFIG_PACKAGE_wireguard-tools is not set
+# CONFIG_PACKAGE_luci-proto-wireguard is not set
+# CONFIG_PACKAGE_openvpn-openssl is not set
+# CONFIG_PACKAGE_openvpn-easy-rsa is not set
+# CONFIG_PACKAGE_luci-app-openvpn-server is not set
+# CONFIG_PACKAGE_luci-theme-aurora is not set
+# CONFIG_PACKAGE_luci-theme-argon is not set
+# CONFIG_PACKAGE_luci-app-rtp2httpd is not set
+# CONFIG_PACKAGE_rtp2httpd is not set
+# CONFIG_PACKAGE_luci-app-vlmcsd is not set
+# CONFIG_PACKAGE_vlmcsd is not set
+# CONFIG_PACKAGE_luci-app-ttyd is not set
+# CONFIG_PACKAGE_ttyd is not set
+# CONFIG_PACKAGE_openssh-sftp-server is not set
+# CONFIG_PACKAGE_ca-bundle is not set
+# CONFIG_PACKAGE_git is not set
+# CONFIG_PACKAGE_git-http is not set
+# CONFIG_PACKAGE_vim-full is not set
+# CONFIG_PACKAGE_vim-runtime is not set
+# CONFIG_PACKAGE_iperf is not set
+# CONFIG_PACKAGE_iperf3 is not set
+# CONFIG_PACKAGE_coremark is not set
+# CONFIG_PACKAGE_qrencode is not set
 # friendly branch strictly excludes cpufreq tools
 # CONFIG_PACKAGE_cpufreq is not set
 # CONFIG_PACKAGE_luci-app-cpufreq is not set
