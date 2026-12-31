@@ -17,7 +17,7 @@ wireguard-tools
 luci-proto-wireguard
 openvpn-openssl
 openvpn-easy-rsa
-luci-app-openvpn
+luci-app-openvpn-server
 "
 
 missing=0
