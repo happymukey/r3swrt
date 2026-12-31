@@ -132,7 +132,7 @@ jobs:
     # resumes incrementally) surfaces the actual error in the log.
     - name: Compile friendlyWrt
       id: compile
-      timeout-minutes: 300
+      timeout-minutes: 330
       env:
         CCACHE_DIR: ${{ github.workspace }}/project/friendlywrt/.ccache
       run: |
@@ -294,6 +294,12 @@ jobs:
       run: |
         cd project
         tar xzf "../host-pm-25.12.tgz"
+
+    - name: Inject prebuilt packages
+      run: |
+        bash scripts/inject-prebuilt.sh \
+          project/friendlywrt/build_dir/target-aarch64_generic_musl/root-rockchip \
+          project/friendlywrt/staging_dir/host/bin/apk
 
     - name: Compile uboot and kernel
       run: |
