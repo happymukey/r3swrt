@@ -102,9 +102,8 @@ fi
 
 
 # --- software synced from happymukey/AutoBuildImmortalWrt friendly branch ---
-# Aurora theme + config (eamonxg), same as friendly branch enables.
+# Aurora theme (eamonxg); theme config plugins intentionally excluded.
 clone_pkg https://github.com/eamonxg/luci-theme-aurora.git master "$PKG_DIR/luci-theme-aurora"
-clone_pkg https://github.com/eamonxg/luci-app-aurora-config.git master "$PKG_DIR/luci-app-aurora-config"
 # rtp2httpd + vlmcsd LuCI apps from immortalwrt/luci, cores from
 # immortalwrt/packages (friendly branch enables rtp2httpd and vlmcsd i18n).
 if [ ! -d "$PKG_DIR/luci-app-rtp2httpd" ]; then
