@@ -41,6 +41,10 @@ apk_root() {
     fi
 }
 
+# Official-rootfs builds remove unused FriendlyWrt services first
+# (scripts/remove-official-services.sh). Snapshot after that removal so
+# the audit below treats those deletions as already done, and so
+# INSTALLED_NAMES / optional pins never re-lock Aria2, Samba, UPnP, ...
 # --- snapshot before -------------------------------------------------------
 apk_root list --installed 2>/dev/null | awk '{print $1}' | sort > "$WORK/before.txt"
 ls "$ROOTFS/etc/init.d" 2>/dev/null | sort > "$WORK/init-before.txt" || true

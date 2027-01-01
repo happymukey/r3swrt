@@ -52,6 +52,14 @@ tar -C "$WORK/mnt" -cf - . | tar -C "$WORK/rootfs" -xf -
 umount "$WORK/mnt"
 rm -f "$WORK/rootfs.raw"
 
+# Drop unused FriendlyWrt extras before injection. Doing this first
+# keeps inject-prebuilt.sh's installed-name snapshot and official
+# no-pin path from seeing Aria2/DDNS/Samba/... as base packages.
+echo "r3swrt: remove unused official services"
+export R3SWRT_QEMU_ROOT="$WORK/rootfs"
+bash "$REPO/scripts/remove-official-services.sh" \
+    "$WORK/rootfs" "$WORK/rootfs/usr/bin/apk"
+
 # Network defaults from the friendly branch, same as main.
 mkdir -p "$WORK/rootfs/etc/uci-defaults"
 cat > "$WORK/rootfs/etc/uci-defaults/99-r3swrt-network" << 'EOF'
@@ -128,6 +136,9 @@ export R3SWRT_OFFICIAL=1
 export R3SWRT_QEMU_ROOT="$WORK/rootfs"
 export R3SWRT_EXTRA_APKS="$WORK/kmod-inet-diag.apk"
 bash "$REPO/scripts/inject-prebuilt.sh" "$WORK/rootfs" "$WORK/rootfs/usr/bin/apk"
+
+echo "r3swrt: move WireGuard LuCI menu to Services"
+bash "$REPO/scripts/relocate-luci-wireguard.sh" "$WORK/rootfs"
 
 echo "r3swrt: repack rootfs with enough inodes"
 git clone --depth 1 -b kernel-6.1.y https://github.com/friendlyarm/sd-fuse_rk3566 "$WORK/sd-fuse"

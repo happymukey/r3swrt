@@ -49,6 +49,19 @@ inet-diag、wireguard）。其余用户态一律用现成 apk，编译不再带 
 建议二选一作为 DNS 入口，例如 AdGuard Home 做上游过滤、
 OpenClash 只做分流，或反过来，不要两个同时劫持 53。
 
+`official-rootfs` 分支从友善官方 R3S 25.12 镜像打包，内核 / U-Boot 不动。
+注入用户态之前，`scripts/remove-official-services.sh` 会按已安装 apk
+数据库匹配并卸载这些预装服务及其 LuCI / i18n 包：Aria2、动态 DNS、
+硬盘休眠、带宽监控、Watchcat、Adblock、miniDLNA、网络共享
+（samba4 / ksmbd / wsdd2）、SmartDNS、UPnP。卸载后继续清掉残留的
+`/etc/config`、`/etc/uci-defaults`、`/etc/init.d`、`/etc/hotplug.d`
+和 LuCI 菜单，并 `apk del` 只被这些服务依赖的孤立库（例如 minidlna
+的媒体库、samba 的 avahi/dbus）。ttyd、Argon、eMMC、防火墙、Docker
+相关包以及后续注入的 OpenClash / Lucky / AdGuard Home 等不会被匹配。
+注入完成后，`scripts/relocate-luci-wireguard.sh` 把
+`luci-proto-wireguard` 的菜单从状态页改到 **服务 → WireGuard**。
+分区布局保持 rootfs 5 GiB、userdata 1536 MiB、`opt:grow`。
+
 ## 构建
 
 1. Fork 本仓库（或把本仓库推到你自己的 GitHub 账号下，仓库名 `r3swrt`）
@@ -73,9 +86,12 @@ OpenClash 只做分流，或反过来，不要两个同时劫持 53。
 ```
 .github/workflows/build-r3s.yml   云编译流程（源自友善官方，收窄到 R3S）
 configs/07-r3swrt                 软件包选择片段
-scripts/inject-packages.sh        裁剪配置 + 配置片段 + OpenClash 核心
-scripts/inject-prebuilt.sh        打包阶段注入预编译 apk
-scripts/verify-config.sh          构建前校验编译/注入分工
+scripts/inject-packages.sh           裁剪配置 + 配置片段 + OpenClash 核心
+scripts/inject-prebuilt.sh           打包阶段注入预编译 apk
+scripts/remove-official-services.sh  官方 rootfs 流程：注入前卸载不用的预装服务
+scripts/relocate-luci-wireguard.sh   把 WireGuard LuCI 菜单移到服务
+scripts/verify-config.sh             构建前校验编译/注入分工
+scripts/build-official-rootfs.sh     基于友善官方镜像打包（不编译内核）
 ```
 
 ## 许可
