@@ -1,6 +1,5 @@
 name: Build r3swrt from official rootfs
 
-# Experiment branch. Does not compile FriendlyWrt.
 # Starts from FriendlyElec's published R3S 25.12 image (kernel, U-Boot,
 # rootfs) and only injects userspace apk packages.
 on:
@@ -12,7 +11,7 @@ permissions:
 jobs:
   pack:
     runs-on: ubuntu-22.04
-    timeout-minutes: 90
+    timeout-minutes: 30
     steps:
     - name: Checkout r3swrt
       uses: actions/checkout@v4
@@ -34,11 +33,15 @@ jobs:
       with:
         tag_name: r3swrt-official-${{ github.run_id }}
         name: r3swrt official-rootfs ${{ github.run_id }}
+        target_commitish: ${{ github.sha }}
         body: |
           Built from FriendlyElec images-R3S-Series-FriendlyWrt-25.12
-          (FriendlyWrt-2026-10-13). Kernel and U-Boot are untouched.
-          LAN is 192.168.2.254. OpenVPN is not included: the official
-          6.1 kernel has no ovpn module.
+          (FriendlyWrt-2026-10-13). Kernel 6.1.141 and U-Boot are untouched.
+          Layout: 5 GiB rootfs, 1536 MiB userdata, opt:grow.
+          Removed 10 unused official services. WireGuard moved to Services.
+          OpenWrt 25.12.7 security patches: uhttpd, uhttpd-mod-ubus,
+          dnsmasq-full, odhcpd-ipv6only.
+          LAN is 192.168.2.254.
         files: artifact/*
         prerelease: true
       env:

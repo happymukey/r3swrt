@@ -53,14 +53,14 @@ umount "$WORK/mnt"
 rm -f "$WORK/rootfs.raw"
 
 # Drop unused FriendlyWrt extras before injection. Doing this first
-# keeps inject-prebuilt.sh's installed-name snapshot and official
-# no-pin path from seeing Aria2/DDNS/Samba/... as base packages.
+# keeps inject-prebuilt.sh's installed-name snapshot from seeing
+# Aria2/DDNS/Samba/... as base packages.
 echo "r3swrt: remove unused official services"
 export R3SWRT_QEMU_ROOT="$WORK/rootfs"
 bash "$REPO/scripts/remove-official-services.sh" \
     "$WORK/rootfs" "$WORK/rootfs/usr/bin/apk"
 
-# Network defaults from the friendly branch, same as main.
+# First-boot network defaults: WAN eth1, LAN eth0 at 192.168.2.254.
 mkdir -p "$WORK/rootfs/etc/uci-defaults"
 cat > "$WORK/rootfs/etc/uci-defaults/99-r3swrt-network" << 'EOF'
 #!/bin/sh
@@ -132,7 +132,6 @@ chmod +x "$WORK/apk.static"
     --info license:GPL-2.0 \
     --info origin:kernel
 
-export R3SWRT_OFFICIAL=1
 export R3SWRT_QEMU_ROOT="$WORK/rootfs"
 export R3SWRT_EXTRA_APKS="$WORK/kmod-inet-diag.apk"
 bash "$REPO/scripts/inject-prebuilt.sh" "$WORK/rootfs" "$WORK/rootfs/usr/bin/apk"
