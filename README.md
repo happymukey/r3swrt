@@ -11,8 +11,8 @@ NanoPi R3S（RK3566）专用固件：**友善官方 25.12 镜像为底 + 预编�
      [images-R3S-Series-FriendlyWrt-25.12](https://github.com/friendlyarm/Actions-FriendlyWrt/releases/download/FriendlyWrt-2026-10-13/images-R3S-Series-FriendlyWrt-25.12.tgz)
      （`FriendlyWrt-2026-10-13`）
    - 内核 / U-Boot / rkbin / DTB 原样保留
-   - 本仓库只做用户态：卸载不用的官方预装服务、注入预编译 apk、改 LAN 地址、
-     把 WireGuard 菜单挪到「服务」
+   - 本仓库只做用户态：卸载不用的官方预装服务、注入预编译 apk、按 25.12.7
+     公告升级 uhttpd / dnsmasq / odhcpd、改 LAN 地址、把 WireGuard 菜单挪到「服务」
 2. **与 YAOF 的关系**：[QiuSimons/YAOF](https://github.com/QiuSimons/YAOF)
    是基于 OpenWrt 官方 ImageBuilder 的组装方案，内核与设备树走上游，
    与「严格友善官方硬件底层」冲突，所以本项目不采用它的构建方式，
@@ -41,9 +41,17 @@ GitHub Actions 工作流 **Build r3swrt from official rootfs**
    （`aarch64_generic`）和锁定版本的 Lucky / Aurora apk 注入用户态。
    官方 rootfs 路径下不做版本钉死，但注入后审计包清单：只许新增，不许替换底包。
    官方 6.1 内核没有 `ovpn` 模块，因此跳过 OpenVPN。
-7. `scripts/relocate-luci-wireguard.sh` 把 `luci-proto-wireguard` 的菜单
+7. `scripts/upgrade-security-packages.sh` 按 OpenWrt 25.12.7
+   （2026-12-21）公告升级已安装的用户态包：`uhttpd` /
+   `uhttpd-mod-ubus` ≥ `2026.11.05~93b05e0b`，以及当前的
+   `dnsmasq-full`（或 `dnsmasq`）和 `odhcpd-ipv6only`（或 `odhcpd`）。
+   包从 ImmortalWrt `packages-25.12` 按精确文件名拉取，空软件源本地安装，
+   不替换 `libc`、`kernel`、`base-files` 或 kmod。官方镜像上的
+   `busybox`（带友善的 `blkid`/`losetup`）、`procd`（`sbin/init`）和
+   `hostapd`（依赖更新的 ucode）保持不动。
+8. `scripts/relocate-luci-wireguard.sh` 把 `luci-proto-wireguard` 的菜单
    从状态页改到 **服务 → WireGuard**
-8. 用友善官方 `sd-fuse` 重新打包 SD 镜像。FriendlyElec 的 `mke2fs` 1.45.4
+9. 用友善官方 `sd-fuse` 重新打包 SD 镜像。FriendlyElec 的 `mke2fs` 1.45.4
    在直接写入 5 GiB 时会崩溃，所以先按官方 1280 MiB 建文件系统，再用
    `resize2fs` 扩到 5 GiB。
 
@@ -58,6 +66,7 @@ GitHub Actions 工作流 **Build r3swrt from official rootfs**
 | 其它 | Aurora/Argon 主题（不含配置插件）、rtp2httpd、vlmcsd、ttyd、git、vim 等 | ImmortalWrt 源 + 锁定 apk |
 
 软件源只用 ImmortalWrt `packages-25.12`，不叠加 OpenWrt 官方源。
+安全补丁步骤也从该源取 `uhttpd`、`dnsmasq`、`odhcpd` 的 25.12.7 修复版本。
 OpenVPN 不包含在本固件中。
 
 注意 DNS 链路：OpenClash 与 AdGuard Home 都想接管 53 端口。
@@ -100,6 +109,7 @@ sudo -E bash scripts/build-official-rootfs.sh
 scripts/build-official-rootfs.sh             下载官方镜像、扩分区、注入、重打包
 scripts/remove-official-services.sh          注入前卸载不用的预装服务
 scripts/inject-prebuilt.sh                   注入预编译 apk
+scripts/upgrade-security-packages.sh         升级 25.12.7 安全公告涉及的用户态包
 scripts/relocate-luci-wireguard.sh           把 WireGuard LuCI 菜单移到服务
 .gitignore                                   忽略构建产物
 ```

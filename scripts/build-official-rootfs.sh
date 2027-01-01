@@ -137,6 +137,12 @@ export R3SWRT_QEMU_ROOT="$WORK/rootfs"
 export R3SWRT_EXTRA_APKS="$WORK/kmod-inet-diag.apk"
 bash "$REPO/scripts/inject-prebuilt.sh" "$WORK/rootfs" "$WORK/rootfs/usr/bin/apk"
 
+# After injection so dnsmasq-full (OpenClash) is the installed variant.
+# Only uhttpd / dnsmasq / odhcpd move; libc, kernel, base-files stay.
+echo "r3swrt: upgrade userspace packages for OpenWrt 25.12.7 advisories"
+bash "$REPO/scripts/upgrade-security-packages.sh" \
+    "$WORK/rootfs" "$WORK/rootfs/usr/bin/apk"
+
 echo "r3swrt: move WireGuard LuCI menu to Services"
 bash "$REPO/scripts/relocate-luci-wireguard.sh" "$WORK/rootfs"
 
