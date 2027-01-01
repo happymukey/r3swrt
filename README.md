@@ -14,7 +14,8 @@ NanoPi R3S（RK3566）专用固件：**友善官方 25.12 镜像为底 + 预编�
   需要固定某一版时，可设置 `OFFICIAL_URL` 覆盖下载地址。
 - 内核 / U-Boot / rkbin / DTB 原样保留
 - 本仓库只做用户态：卸载不用的官方预装服务、注入预编译 apk、按 25.12.7
-  公告升级 uhttpd / dnsmasq / odhcpd、改 LAN 地址、把 WireGuard 菜单挪到「服务」
+  公告升级 uhttpd / dnsmasq / odhcpd、按动态保护名单升级其余用户态包、
+  改 LAN 地址、把 WireGuard 菜单挪到「服务」
 
 ## 构建流程
 
@@ -33,8 +34,9 @@ GitHub Actions 工作流 **Build r3swrt from official rootfs**
    非中文 `luci-i18n-*` 多语言包、无用的 Wi-Fi 守护/固件（保留板载有线 `r8169-firmware`）、
    PPP/3G/QMI/Mesh、SQM、`owut`/`strace` 与多余主题（含 Argon，保留 `bootstrap`）。
    `ppp` / `ppp-mod-pppoe` 会卸载；`luci-proto-ppp` 因 `luci-light` 硬依赖而保留，
-   但会删掉它提供的 LuCI 协议前端文件（`pppoe.js` / `ppp.js` / `pppoa.js` / `pptp.js` / `l2tp.js`），
-   避免界面出现不可用的 PPPoE/PPP 选项。
+   但会删掉它提供的 LuCI 协议前端文件（`pppoe.js` / `ppp.js` / `pppoa.js` / `pptp.js` / `l2tp.js`，
+   以及 `proto_ppp.lua` / `proto_pppossh.lua`），避免界面出现不可用的 PPPoE/PPP 选项。
+   后续用户态升级若因升级 `luci-proto-ppp` / `luci-compat` 把这 7 个文件写回，会在升级后再删一次。
    卸载后继续清掉残留的 `/etc/config`、`/etc/uci-defaults`、`/etc/init.d`、
    `/etc/hotplug.d` 和 LuCI 菜单，并 `apk del` 只被这些服务依赖的孤立库
    （例如 minidlna 的媒体库、samba 的 avahi/dbus）。
@@ -60,11 +62,20 @@ GitHub Actions 工作流 **Build r3swrt from official rootfs**
    不替换 `libc`、`kernel`、`base-files` 或 kmod。官方镜像上的
    `busybox`（带友善的 `blkid`/`losetup`）和 `procd`（`sbin/init`）保持不动。
    官方预装的 `hostapd` / `wpa-supplicant` 会在第 3 步作为无用 Wi-Fi 守护卸载。
-8. `scripts/upgrade-safe-userspace.sh` 仅从官方 `base` / `packages` 源对
-   30 个白名单安全/加密/证书/CLI 包（OpenSSL、CA 根证书、curl、OpenSSH、
-   mbedTLS、nghttp2、zlib、BIND、bash、git、gzip、xz、iperf3、vim）执行
-   `--simulate` 预检 + 升级 + 前后版本审计 + 断链与 QEMU 运行检查，
-   确保刷完即少 30 个待升级项（直接降至约 88 项）。
+8. `scripts/upgrade-safe-userspace.sh` 从官方 `distfeeds.list` 抽出仅含
+   `base` / `packages` / `luci` / `routing` 的临时源（不含
+   `targets/rockchip/armv8/packages`；缺任一源则失败），按当前 rootfs
+   动态计算保护名单后执行 `apk upgrade --ignore <protected...>`：
+   内核/固件/`kmod*`、友善硬件与启动包（含 `busybox`、`luci-mod-system`）、
+   核心运行库、FriendlyElec 定制包、注入的第三方包，以及任何拥有
+   `/boot`、`/lib/modules`、`/lib/firmware`、`/etc/board.d`、
+   `/lib/upgrade/platform.sh` 文件的已安装包均不升级。其余已安装包
+   （含 `netifd`、`ucode*`、`rpcd*`、除 `luci-mod-system` 外的 `luci*`、
+   库与 CLI 工具）自动升级。升级前 `--simulate` 只允许 `Upgrading`；
+   升级后审计包集合、版本、保护文件、断链与 QEMU 运行，并确认保护名单之外
+   已无剩余可升级包。保护名单只用于本次构建命令，不写入 `/etc/apk/world`。
+   升级完成后再次删除被 `luci-proto-ppp` / `luci-compat` 写回的 7 个 PPP
+   LuCI 前端文件，并清理 `*.apk-new`。
 9. `scripts/relocate-luci-wireguard.sh` 把 `luci-proto-wireguard` 的菜单
    从状态页改到 **服务 → WireGuard**；并在 `/etc/apk/world` 中将
    `busybox`/`procd`/`procd-seccomp`/`procd-ujail`/`netifd` 锁死在官方版本，
@@ -134,7 +145,7 @@ scripts/build-official-rootfs.sh             下载官方镜像、调整 userdat
 scripts/remove-official-services.sh          注入前卸载不用的预装服务
 scripts/inject-prebuilt.sh                   注入预编译 apk
 scripts/upgrade-security-packages.sh         升级 25.12.7 安全公告涉及的用户态包
-scripts/upgrade-safe-userspace.sh            升级 30 个白名单安全/加密/CLI 用户态包
+scripts/upgrade-safe-userspace.sh            按动态保护名单升级其余用户态包
 scripts/relocate-luci-wireguard.sh           把 WireGuard LuCI 菜单移到服务
 .gitignore                                   忽略构建产物
 ```
