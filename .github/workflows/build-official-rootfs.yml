@@ -58,7 +58,7 @@ jobs:
         body: |
           Built from FriendlyElec ${{ env.OFFICIAL_ASSET_NAME }}
           (${{ env.OFFICIAL_BASE_TAG }}). Kernel 6.1.141 and U-Boot are untouched.
-          Layout: 5 GiB rootfs, 1536 MiB userdata, opt:grow.
+          Layout: 1280 MiB rootfs, 5 GiB userdata (/overlay), opt:grow.
           Removed 10 unused official services. WireGuard moved to Services.
           OpenWrt 25.12.7 security patches: uhttpd, uhttpd-mod-ubus,
           dnsmasq-full, odhcpd-ipv6only.
