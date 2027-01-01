@@ -47,18 +47,26 @@ GitHub Actions 工作流 **Build r3swrt from official rootfs**
    OpenClash / Lucky / AdGuard Home 等不会被匹配。
 4. 写入首次启动网络默认值：`br-lan` 桥接 `eth0`，LAN 地址 **`192.168.2.254/24`**；`wan` / `wan6` 使用 `eth1`（`dhcp` / `dhcpv6`）
 5. 确认官方内核为 6.1.x、OpenWrt 系列为 25.12 后：仅在 `kmod-inet-diag` 未安装且内核树确含 `inet_diag.ko*` 时生成匹配版本的假包；预置 OpenClash Mihomo Smart 核心和 GeoIP / GeoSite；克隆 `sd-fuse_rk3566` 的 `kernel-6.1.y` 分支
-6. `scripts/inject-prebuilt.sh` 从 ImmortalWrt `packages-25.12`
-   （`aarch64_generic`）注入核心包，并通过 GitHub Releases API 自动拉取最新
+6. `scripts/inject-prebuilt.sh` 从 OpenWrt 官方 `packages-25.12`
+   （`https://downloads.openwrt.org/releases/packages-25.12/aarch64_generic`）
+   注入核心包，并通过 GitHub Releases API 自动拉取最新
    **Lucky 3.x**（`FloatingDream528/luci-app-lucky` 正式版）、
-   **Alpha 主题 + 配置插件**（`derisamedia/luci-theme-alpha`）与
-   **Aurora 主题**（`eamonxg/luci-theme-aurora` 正式版），全部按官方 `digest` 校验 SHA-256
-   （可选环境变量 `LUCKY_TAG` / `ALPHA_TAG` / `AURORA_TAG` 手动固定版本）。
+   **Alpha 主题 + 配置插件**（`derisamedia/luci-theme-alpha`）、
+   **Aurora 主题**（`eamonxg/luci-theme-aurora` 正式版）、
+   **OpenClash**（`vernesong/OpenClash`）与
+   **rtp2httpd**（`stackia/rtp2httpd`，含 `aarch64_generic` 主程序和 LuCI），
+   全部按官方 `digest` 校验 SHA-256
+   （可选环境变量 `LUCKY_TAG` / `ALPHA_TAG` / `AURORA_TAG` /
+   `OPENCLASH_TAG` / `RTP2HTTPD_TAG` 手动固定版本）。
+   `vlmcsd` / `luci-app-vlmcsd` / `luci-i18n-vlmcsd-zh-cn` 不在 OpenWrt
+   官方源中，仅这 3 个 apk 按精确文件名从 ImmortalWrt `packages-25.12`
+   拉取并用该源 `sha256sums` 校验；ImmortalWrt 不会写入路由器运行时软件源。
    官方 rootfs 路径下不做版本钉死，但注入后审计包清单：只许新增，不许替换底包。
 7. `scripts/upgrade-security-packages.sh` 按 OpenWrt 25.12.7
    （2026-12-21）公告升级已安装的用户态包：`uhttpd` /
    `uhttpd-mod-ubus` ≥ `2026.11.05~93b05e0b`，以及当前的
    `dnsmasq-full`（或 `dnsmasq`）和 `odhcpd-ipv6only`（或 `odhcpd`）。
-   包从 ImmortalWrt `packages-25.12` 按精确文件名拉取，空软件源本地安装，
+   包从 OpenWrt 官方 `packages-25.12` 按精确文件名拉取，空软件源本地安装，
    不替换 `libc`、`kernel`、`base-files` 或 kmod。官方镜像上的
    `busybox`（带友善的 `blkid`/`losetup`）和 `procd`（`sbin/init`）保持不动。
    官方预装的 `hostapd` / `wpa-supplicant` 会在第 3 步作为无用 Wi-Fi 守护卸载。
@@ -93,14 +101,19 @@ GitHub Actions 工作流 **Build r3swrt from official rootfs**
 
 | 软件 | 包 | 来源 |
 |---|---|---|
-| OpenClash | `luci-app-openclash` + Ruby 依赖，核心/Geo 预置 | ImmortalWrt 25.12 源 + vernesong 核心 |
-| AdGuard Home | `adguardhome` + `luci-app-adguardhome` | ImmortalWrt 25.12 源 |
+| OpenClash | `luci-app-openclash` + Ruby 依赖，核心/Geo 预置 | `vernesong/OpenClash` Releases（`OPENCLASH_TAG` 可覆盖）+ OpenWrt 官方源 Ruby + vernesong 核心 |
+| AdGuard Home | `adguardhome` + `luci-app-adguardhome` | OpenWrt 官方 25.12 源 |
 | Lucky | 最新正式版 `lucky-3.x` + `luci-app-lucky` + 中文包 | `FloatingDream528/luci-app-lucky` Releases（`LUCKY_TAG` 可覆盖）+ sha256 digest |
-| WireGuard | 官方内核已带 `wireguard.ko`；`wireguard-tools` / `luci-proto-wireguard` 预编译 | 官方镜像 + ImmortalWrt 源 |
-| 其它 | 最新 **Alpha**（含配置插件）、最新 **Aurora** 主题、rtp2httpd、vlmcsd、ttyd、git、vim 等（已移除 Argon） | ImmortalWrt 源 + GitHub Releases（`ALPHA_TAG`/`AURORA_TAG` 可覆盖） |
+| WireGuard | 官方内核已带 `wireguard.ko`；`wireguard-tools` / `luci-proto-wireguard` 预编译 | 官方镜像 + OpenWrt 官方源 |
+| rtp2httpd | `rtp2httpd` + `luci-app-rtp2httpd` + 中文包 | `stackia/rtp2httpd` Releases（`RTP2HTTPD_TAG` 可覆盖） |
+| vlmcsd | `vlmcsd` + `luci-app-vlmcsd` + 中文包 | ImmortalWrt `packages-25.12` 单包拉取（官方 OpenWrt 源无此包） |
+| 其它 | 最新 **Alpha**（含配置插件）、最新 **Aurora** 主题、ttyd、git、vim 等（已移除 Argon） | OpenWrt 官方源 + GitHub Releases（`ALPHA_TAG`/`AURORA_TAG` 可覆盖） |
 
-软件源只用 ImmortalWrt `packages-25.12`，不叠加 OpenWrt 官方源。
-安全补丁步骤也从该源取 `uhttpd`、`dnsmasq`、`odhcpd` 的 25.12.7 修复版本。
+路由器运行时 `/etc/apk/repositories.d/distfeeds.list` 使用友善官方镜像自带的
+OpenWrt 官方源（`downloads.openwrt.org`），并注释掉不兼容的
+`targets/rockchip/armv8/packages`。注入与安全补丁使用
+`https://downloads.openwrt.org/releases/packages-25.12/`。
+安全补丁步骤从该源取 `uhttpd`、`dnsmasq`、`odhcpd` 的 25.12.7 修复版本。
 
 注意 DNS 链路：OpenClash 与 AdGuard Home 都想接管 53 端口。
 建议二选一作为 DNS 入口，例如 AdGuard Home 做上游过滤、

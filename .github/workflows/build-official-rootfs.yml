@@ -73,10 +73,11 @@ jobs:
           (${{ env.OFFICIAL_BASE_TAG }}). Kernel ${{ env.OFFICIAL_KERNEL_VER }} and U-Boot are untouched.
           Layout: 1280 MiB rootfs, ${{ env.USERDATA_GIB }} GiB userdata (/overlay), opt:grow.
           Removed 10 unused official services, non-zh-cn LuCI packs, unused Wi-Fi/PPP/3G/QMI/Mesh/SQM/owut/strace/extra themes incl. Argon (kept 统计/collectd). Preinstalled latest Lucky 3.x + Alpha + Aurora (Argon removed). GPT opt >= 256 MiB verified. luci-proto-ppp stays installed for luci-light; PPP LuCI protocol files are removed. Kept ip-full/tc-tiny/iptables-nft/xtables-nft. WireGuard moved to Services.
-          OpenWrt 25.12.7 security patches: uhttpd, uhttpd-mod-ubus,
+          OpenWrt 25.12.7 security patches from official downloads.openwrt.org feeds: uhttpd, uhttpd-mod-ubus,
           dnsmasq-full, odhcpd-ipv6only.
-          Dynamic protect-list upgrade of remaining userspace packages from base/packages/luci/routing (kernel/firmware, FriendlyElec hardware, luci-mod-system, injected third-party packages held back).
-          Core vendor packages pinned in /etc/apk/world; upstream target feed disabled.
+          Dynamic protect-list upgrade of remaining userspace packages from official OpenWrt base/packages/luci/routing (kernel/firmware, FriendlyElec hardware, luci-mod-system, injected third-party packages held back).
+          Core vendor packages pinned in /etc/apk/world; official OpenWrt distfeeds kept; upstream target feed disabled.
+          OpenClash and rtp2httpd come from upstream GitHub Releases. vlmcsd is fetched as three standalone ImmortalWrt APKs because it is absent from official OpenWrt feeds; ImmortalWrt is not added to runtime feeds.
           LAN is br-lan on eth0 at 192.168.2.254; WAN/WAN6 is eth1.
         files: artifact/*
         prerelease: true
