@@ -135,7 +135,12 @@ for raw in distfeeds.read_text().splitlines():
     match = feed_re.fullmatch(line)
     if match:
         found[match.group(1)] = line
-    elif "/packages/aarch64_generic/" in line:
+        continue
+    # Official distfeeds also list telephony/video. Those stay unused
+    # here; only reject a non-OpenWrt aarch64_generic packages feed.
+    if "/packages/aarch64_generic/" in line and not line.startswith(
+        "https://downloads.openwrt.org/"
+    ):
         raise SystemExit(
             "ERROR: userspace upgrade feed must be official OpenWrt: " + line
         )
