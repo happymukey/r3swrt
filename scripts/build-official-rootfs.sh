@@ -19,10 +19,14 @@ OFFICIAL_BASE_TAG=""
 OFFICIAL_ASSET_NAME=""
 APK_STATIC_URL="https://dl-cdn.alpinelinux.org/alpine/edge/main/x86_64/apk-tools-static-3.0.15-r1.apk"
 APK_STATIC_SHA256="36928484b59f36b321ab5bddc7332f6351c72fab841b53e777e52f9fa1e8a680"
-# rootfs is the overlay lower layer and stays the official 1280 MiB
-# (327680 4K blocks). userdata is mounted as /overlay; expand that
-# partition to 5 GiB. opt:grow remains the tail and fills leftover eMMC.
-ROOTFS_BLOCKS=327680
+# rootfs is the overlay lower layer and stays at the official size.
+# userdata is mounted as /overlay; expand that partition to USERDATA_GIB (default 5 GiB).
+# opt:grow remains the tail and fills leftover eMMC.
+USERDATA_GIB="${USERDATA_GIB:-5}"
+ROOTFS_BLOCKS=""
+RAW_SIZE_MB=""
+KERNEL_VER=""
+OPENWRT_SERIES="25.12"
 
 rm -rf "$WORK"
 mkdir -p "$WORK" "$ART"
@@ -229,20 +233,67 @@ fi
 IMGNAME="$(basename "$IMGDIR")"
 echo "r3swrt: unpacked official image directory $IMGNAME"
 
-echo "r3swrt: keep official 1280 MiB rootfs; expand userdata overlay to 5 GiB"
+echo "r3swrt: keep official rootfs size; expand userdata overlay to ${USERDATA_GIB} GiB"
 PARAM="$IMGDIR/parameter.txt"
-python3 - "$PARAM" << 'PY'
+mapfile -t layout_resolved < <(
+    python3 - "$PARAM" "$USERDATA_GIB" << 'PY'
+import math
+import re
 import sys
 from pathlib import Path
+
 p = Path(sys.argv[1])
+userdata_gib = int(sys.argv[2])
+if userdata_gib < 1:
+    raise SystemExit(f"USERDATA_GIB must be >= 1, got {userdata_gib}")
+
 text = p.read_text()
-old = "0x00280000@0x00046000(rootfs),0x00300000@0x002c6000(userdata:grow),-@0x005c6000(opt:grow)"
-new = "0x00280000@0x00046000(rootfs),0x00A00000@0x002c6000(userdata:grow),-@0x00cc6000(opt:grow)"
-if old not in text:
-    raise SystemExit("parameter.txt rootfs layout not the expected official map")
-p.write_text(text.replace(old, new, 1))
-print(p.read_text())
+pattern = re.compile(
+    r"(0x[0-9a-fA-F]+)@(0x[0-9a-fA-F]+)\(rootfs\),"
+    r"(0x[0-9a-fA-F]+)@(0x[0-9a-fA-F]+)\((userdata(?::grow)?)\),"
+    r"-@(0x[0-9a-fA-F]+)\((opt(?::grow)?)\)"
+)
+match = pattern.search(text)
+if not match:
+    raise SystemExit("parameter.txt rootfs/userdata/opt triplet not found")
+
+rootfs_sz = int(match.group(1), 16)
+rootfs_off = int(match.group(2), 16)
+userdata_off = int(match.group(4), 16)
+userdata_label = match.group(5)
+opt_label = match.group(7)
+
+if rootfs_sz % 8 != 0:
+    raise SystemExit(f"rootfs sector count {rootfs_sz} is not 4K-block aligned")
+if userdata_off != rootfs_off + rootfs_sz:
+    raise SystemExit(
+        f"userdata offset {userdata_off:#x} != rootfs end {rootfs_off + rootfs_sz:#x}"
+    )
+
+rootfs_blocks = rootfs_sz // 8
+new_userdata_sz = userdata_gib * 1024 * 1024 * 2
+new_opt_off = userdata_off + new_userdata_sz
+# Leave ~1.25 GiB for opt in the packed raw image; first boot grows opt.
+raw_size_mb = max(
+    8192,
+    int(math.ceil((new_opt_off * 512 / 1_000_000 + 1280) / 512) * 512),
+)
+
+replacement = (
+    f"0x{rootfs_sz:08x}@0x{rootfs_off:08x}(rootfs),"
+    f"0x{new_userdata_sz:08x}@0x{userdata_off:08x}({userdata_label}),"
+    f"-@0x{new_opt_off:08x}({opt_label})"
+)
+new_text = text[:match.start()] + replacement + text[match.end():]
+p.write_text(new_text)
+print(rootfs_blocks)
+print(raw_size_mb)
+print(replacement, file=sys.stderr)
 PY
+)
+ROOTFS_BLOCKS="${layout_resolved[0]}"
+RAW_SIZE_MB="${layout_resolved[1]}"
+echo "r3swrt: layout ROOTFS_BLOCKS=$ROOTFS_BLOCKS RAW_SIZE_MB=$RAW_SIZE_MB"
 # Official userdata.img is a 200 MiB filesystem. sd-fuse writes it into
 # the 5 GiB userdata partition; FriendlyWrt first boot then resize2fs
 # the overlay to fill that partition. opt stays after userdata, so
@@ -253,6 +304,26 @@ mount -o loop "$WORK/rootfs.raw" "$WORK/mnt"
 tar -C "$WORK/mnt" -cf - . | tar -C "$WORK/rootfs" -xf -
 umount "$WORK/mnt"
 rm -f "$WORK/rootfs.raw"
+
+# Detect official kernel version and OpenWrt release series dynamically.
+mapfile -t kmods_dirs < <(find "$WORK/rootfs/lib/modules" -mindepth 1 -maxdepth 1 -type d | sort)
+if [ "${#kmods_dirs[@]}" -ne 1 ]; then
+    echo "ERROR: expected exactly 1 kernel module dir in rootfs/lib/modules, found ${#kmods_dirs[@]}: ${kmods_dirs[*]}" >&2
+    exit 1
+fi
+KERNEL_VER="$(basename "${kmods_dirs[0]}")"
+export OFFICIAL_KERNEL_VER="$KERNEL_VER"
+printf '%s\n' "$KERNEL_VER" > "$WORK/official-kernel-ver.txt"
+if [ -n "${GITHUB_ENV:-}" ]; then
+    echo "OFFICIAL_KERNEL_VER=$KERNEL_VER" >> "$GITHUB_ENV"
+fi
+if [ -f "$WORK/rootfs/etc/openwrt_release" ]; then
+    rel="$(grep '^DISTRIB_RELEASE=' "$WORK/rootfs/etc/openwrt_release" | head -n1 | cut -d= -f2 | tr -d "\"'" || true)"
+    if [[ "$rel" =~ ^([0-9]+\.[0-9]+) ]]; then
+        OPENWRT_SERIES="${BASH_REMATCH[1]}"
+    fi
+fi
+echo "r3swrt: detected kernel=$KERNEL_VER openwrt_series=$OPENWRT_SERIES"
 
 # Drop unused FriendlyWrt extras before injection. Doing this first
 # keeps inject-prebuilt.sh's installed-name snapshot from seeing
@@ -336,31 +407,46 @@ if [ ! -f "$WORK/rootfs/etc/openclash/core/clash_meta" ]; then
         -o "$WORK/rootfs/etc/openclash/GeoSite.dat"
 fi
 
-# inet_diag.ko is already in the official kernel tree. The package
-# kmod-inet-diag is not installed, and OpenClash depends on that name.
-echo "r3swrt: dummy kmod-inet-diag (module already on disk)"
-curl -fL --retry 5 --retry-delay 2 -o "$WORK/apk-tools-static.apk" "$APK_STATIC_URL"
-echo "$APK_STATIC_SHA256  $WORK/apk-tools-static.apk" | sha256sum -c -
-mkdir -p "$WORK/apkstatic"
-tar -xOf "$WORK/apk-tools-static.apk" sbin/apk.static > "$WORK/apk.static" 2>/dev/null || true
-if [ ! -s "$WORK/apk.static" ]; then
-    # apk v3 container: let the official apk extract it
-    qemu-aarch64-static -L "$WORK/rootfs" "$WORK/rootfs/usr/bin/apk" \
-        extract --allow-untrusted --destination "$WORK/apkstatic" \
-        "$WORK/apk-tools-static.apk"
-    cp "$WORK/apkstatic/sbin/apk.static" "$WORK/apk.static"
+# inet_diag.ko is usually built into the official kernel tree without a
+# separate kmod-inet-diag apk entry, which OpenClash depends on.
+EXTRA_APKS=""
+if awk '/^P:kmod-inet-diag$/{found=1} END{exit !found}' "$WORK/rootfs/lib/apk/db/installed"; then
+    echo "r3swrt: kmod-inet-diag already installed in official rootfs"
+else
+    INET_DIAG_KO="$(find "$WORK/rootfs/lib/modules/$KERNEL_VER" -name 'inet_diag.ko*' -print -quit 2>/dev/null || true)"
+    if [ -z "$INET_DIAG_KO" ]; then
+        echo "ERROR: kmod-inet-diag is not installed and inet_diag.ko* was not found under lib/modules/$KERNEL_VER" >&2
+        exit 1
+    fi
+    echo "r3swrt: dummy kmod-inet-diag (${KERNEL_VER}-r1 for $INET_DIAG_KO)"
+    curl -fL --retry 5 --retry-delay 2 -o "$WORK/apk-tools-static.apk" "$APK_STATIC_URL"
+    echo "$APK_STATIC_SHA256  $WORK/apk-tools-static.apk" | sha256sum -c -
+    mkdir -p "$WORK/apkstatic"
+    tar -xOf "$WORK/apk-tools-static.apk" sbin/apk.static > "$WORK/apk.static" 2>/dev/null || true
+    if [ ! -s "$WORK/apk.static" ]; then
+        # apk v3 container: let the official apk extract it
+        qemu-aarch64-static -L "$WORK/rootfs" "$WORK/rootfs/usr/bin/apk" \
+            extract --allow-untrusted --destination "$WORK/apkstatic" \
+            "$WORK/apk-tools-static.apk"
+        cp "$WORK/apkstatic/sbin/apk.static" "$WORK/apk.static"
+    fi
+    chmod +x "$WORK/apk.static"
+    "$WORK/apk.static" mkpkg --output "$WORK/kmod-inet-diag.apk" \
+        --info name:kmod-inet-diag \
+        --info "version:${KERNEL_VER}-r1" \
+        --info arch:aarch64_generic \
+        --info description:"inet_diag.ko shipped in the official FriendlyWrt kernel" \
+        --info license:GPL-2.0 \
+        --info origin:kernel
+    EXTRA_APKS="$WORK/kmod-inet-diag.apk"
 fi
-chmod +x "$WORK/apk.static"
-"$WORK/apk.static" mkpkg --output "$WORK/kmod-inet-diag.apk" \
-    --info name:kmod-inet-diag \
-    --info version:6.1.141-r1 \
-    --info arch:aarch64_generic \
-    --info description:"inet_diag.ko shipped in the official FriendlyWrt kernel" \
-    --info license:GPL-2.0 \
-    --info origin:kernel
 
 export R3SWRT_QEMU_ROOT="$WORK/rootfs"
-export R3SWRT_EXTRA_APKS="$WORK/kmod-inet-diag.apk"
+if [ -n "$EXTRA_APKS" ]; then
+    export R3SWRT_EXTRA_APKS="$EXTRA_APKS"
+else
+    unset R3SWRT_EXTRA_APKS || true
+fi
 bash "$REPO/scripts/inject-prebuilt.sh" "$WORK/rootfs" "$WORK/rootfs/usr/bin/apk"
 
 # After injection so dnsmasq-full (OpenClash) is the installed variant.
@@ -372,17 +458,68 @@ bash "$REPO/scripts/upgrade-security-packages.sh" \
 echo "r3swrt: move WireGuard LuCI menu to Services"
 bash "$REPO/scripts/relocate-luci-wireguard.sh" "$WORK/rootfs"
 
+echo "r3swrt: pin core vendor packages in /etc/apk/world and disable upstream target feed"
+python3 - "$WORK/rootfs/lib/apk/db/installed" "$WORK/rootfs/etc/apk/world" << 'PY'
+import sys
+from pathlib import Path
+
+installed_path, world_path = Path(sys.argv[1]), Path(sys.argv[2])
+pin_names = ("busybox", "procd", "procd-seccomp", "procd-ujail", "netifd")
+versions = {}
+pkg = None
+for line in installed_path.read_text().splitlines():
+    if line.startswith("P:"):
+        pkg = line[2:].strip()
+    elif line.startswith("V:") and pkg in pin_names:
+        versions[pkg] = line[2:].strip()
+        pkg = None
+    elif not line:
+        pkg = None
+
+lines = world_path.read_text().splitlines() if world_path.is_file() else []
+out = []
+seen = set()
+for line in lines:
+    stripped = line.strip()
+    base = stripped.split("=", 1)[0].split("~", 1)[0].split("<", 1)[0].split(">", 1)[0]
+    if base in versions:
+        if base not in seen:
+            out.append(f"{base}={versions[base]}")
+            seen.add(base)
+        continue
+    out.append(line)
+for name in pin_names:
+    if name in versions and name not in seen:
+        out.append(f"{name}={versions[name]}")
+world_path.write_text("\n".join(out) + "\n")
+for name in pin_names:
+    if name in versions:
+        print(f"  pinned {name}={versions[name]}")
+PY
+
+DISTFEEDS="$WORK/rootfs/etc/apk/repositories.d/distfeeds.list"
+if [ -f "$DISTFEEDS" ]; then
+    sed -i 's|^\(https\?://[^ ]*/targets/rockchip/armv8/packages/.*\)|# disabled by r3swrt (incompatible upstream kernel/base-files feed): \1|' "$DISTFEEDS"
+fi
+
 echo "r3swrt: repack rootfs with enough inodes"
-git clone --depth 1 -b kernel-6.1.y https://github.com/friendlyarm/sd-fuse_rk3566 "$WORK/sd-fuse"
+SDFUSE_REPO="https://github.com/friendlyarm/sd-fuse_rk3566"
+SDFUSE_BRANCH="kernel-${KERNEL_VER%.*}.y"
+if ! git ls-remote --heads "$SDFUSE_REPO" "$SDFUSE_BRANCH" 2>/dev/null | grep -q .; then
+    echo "r3swrt: sd-fuse branch $SDFUSE_BRANCH not found, falling back to kernel-6.1.y"
+    SDFUSE_BRANCH="kernel-6.1.y"
+fi
+echo "r3swrt: cloning sd-fuse branch $SDFUSE_BRANCH"
+git clone --depth 1 -b "$SDFUSE_BRANCH" "$SDFUSE_REPO" "$WORK/sd-fuse"
 INODES=$(( $(find "$WORK/rootfs" | wc -l) + 8192 ))
 MKE2FS="$WORK/sd-fuse/tools/mke2fs"
 [ -x "$MKE2FS" ] || MKE2FS="$WORK/sd-fuse/tools/$(uname -m)/mke2fs"
-# Keep the official 1280 MiB rootfs. Extra inodes cover injected packages.
+# Keep the official rootfs size. Extra inodes cover injected packages.
 MKE2FS_CONFIG="$WORK/sd-fuse/tools/mke2fs.conf" \
     "$MKE2FS" -0 -E android_sparse -t ext4 -L rootfs -M /root -b 4096 \
     -N "$INODES" -d "$WORK/rootfs" "$IMGDIR/rootfs.img" "$ROOTFS_BLOCKS"
 
-echo "r3swrt: check repacked rootfs is the official 1280 MiB and still sparse"
+echo "r3swrt: check repacked rootfs matches official size and is still sparse"
 python3 - "$IMGDIR/rootfs.img" "$ROOTFS_BLOCKS" << 'PY'
 import struct, sys
 data = open(sys.argv[1], "rb").read(28)
@@ -398,23 +535,20 @@ echo "r3swrt: pack SD image from official kernel and U-Boot"
 # from there. Output lands in sd-fuse/out/.
 ln -sfn "$IMGDIR" "$WORK/sd-fuse/$IMGNAME"
 mkdir -p "$WORK/sd-fuse/out"
-# opt starts at 0xcc6000 sectors (6540 MiB). FriendlyWrt's default
-# RAW_SIZE_MB=4000 is too small for that layout; 8192 decimal MB leaves
-# about 1.2 GiB for opt in the packed image. First boot then grows opt.
+IMG_OUT="R3S-Series-r3swrt-official-${OPENWRT_SERIES}.img"
+TGZ_OUT="images-R3S-Series-r3swrt-official-${OPENWRT_SERIES}.tgz"
 (
     cd "$WORK/sd-fuse"
-    RAW_SIZE_MB=8192 SDFUSE_NONINTERACTIVE=y \
-        ./mk-sd-image.sh "$IMGNAME" R3S-Series-r3swrt-official-25.12.img
+    RAW_SIZE_MB="$RAW_SIZE_MB" SDFUSE_NONINTERACTIVE=y \
+        ./mk-sd-image.sh "$IMGNAME" "$IMG_OUT"
 )
-mv "$WORK/sd-fuse/out/R3S-Series-r3swrt-official-25.12.img" \
-    "$ART/R3S-Series-r3swrt-official-25.12.img"
-gzip -f "$ART/R3S-Series-r3swrt-official-25.12.img"
+mv "$WORK/sd-fuse/out/$IMG_OUT" "$ART/$IMG_OUT"
+gzip -f "$ART/$IMG_OUT"
 
-tar -C "$WORK" -czf "$ART/images-R3S-Series-r3swrt-official-25.12.tgz" "$IMGNAME"
+tar -C "$WORK" -czf "$ART/$TGZ_OUT" "$IMGNAME"
 (
     cd "$ART"
-    sha256sum R3S-Series-r3swrt-official-25.12.img.gz \
-        images-R3S-Series-r3swrt-official-25.12.tgz > SHA256SUMS.txt
+    sha256sum "${IMG_OUT}.gz" "$TGZ_OUT" > SHA256SUMS.txt
     cat SHA256SUMS.txt
 )
 echo "r3swrt: official-rootfs image ready"

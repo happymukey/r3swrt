@@ -34,11 +34,15 @@ jobs:
       run: |
         tag="${OFFICIAL_BASE_TAG:-}"
         asset="${OFFICIAL_ASSET_NAME:-}"
+        kver="${OFFICIAL_KERNEL_VER:-}"
         if [ -z "$tag" ] && [ -f .official-work/official-base-tag.txt ]; then
           tag="$(cat .official-work/official-base-tag.txt)"
         fi
         if [ -z "$asset" ] && [ -f .official-work/official-asset-name.txt ]; then
           asset="$(cat .official-work/official-asset-name.txt)"
+        fi
+        if [ -z "$kver" ] && [ -f .official-work/official-kernel-ver.txt ]; then
+          kver="$(cat .official-work/official-kernel-ver.txt)"
         fi
         if [ -z "$tag" ] || [ -z "$asset" ]; then
           echo "ERROR: official FriendlyWrt base tag or asset name was not resolved" >&2
@@ -46,8 +50,10 @@ jobs:
         fi
         echo "OFFICIAL_BASE_TAG=$tag" >> "$GITHUB_ENV"
         echo "OFFICIAL_ASSET_NAME=$asset" >> "$GITHUB_ENV"
+        echo "OFFICIAL_KERNEL_VER=${kver:-unknown}" >> "$GITHUB_ENV"
         echo "Official FriendlyWrt base: $tag"
         echo "Official FriendlyWrt asset: $asset"
+        echo "Official FriendlyWrt kernel: ${kver:-unknown}"
 
     - name: Publish image
       uses: softprops/action-gh-release@v2
@@ -57,11 +63,12 @@ jobs:
         target_commitish: ${{ github.sha }}
         body: |
           Built from FriendlyElec ${{ env.OFFICIAL_ASSET_NAME }}
-          (${{ env.OFFICIAL_BASE_TAG }}). Kernel 6.1.141 and U-Boot are untouched.
-          Layout: 1280 MiB rootfs, 5 GiB userdata (/overlay), opt:grow.
+          (${{ env.OFFICIAL_BASE_TAG }}). Kernel ${{ env.OFFICIAL_KERNEL_VER }} and U-Boot are untouched.
+          Layout: official rootfs, 5 GiB userdata (/overlay), opt:grow.
           Removed 10 unused official services. WireGuard moved to Services.
           OpenWrt 25.12.7 security patches: uhttpd, uhttpd-mod-ubus,
           dnsmasq-full, odhcpd-ipv6only.
+          Core vendor packages pinned in /etc/apk/world; upstream target feed disabled.
           LAN is br-lan on eth0 at 192.168.2.254; WAN/WAN6 is eth1.
         files: artifact/*
         prerelease: true

@@ -26,7 +26,7 @@ GitHub Actions 工作流 **Build r3swrt from official rootfs**
    `images-R3S-Series-FriendlyWrt-*.tgz` 镜像包；文件名取自官方资源列表。
    若 GitHub 提供资源 `digest`（`sha256:...`）则按该值校验，否则确认下载结果是非空 gzip tar 包。
    然后按解压结果定位含 `kernel.img`、`uboot.img`、`rootfs.img` 的镜像目录
-2. 保持官方 `rootfs` **1280 MiB**（1.25 GiB），把 `userdata`（挂载为 `/overlay`，LuCI「磁盘空间」）扩到 **5 GiB**，`opt:grow` 作为尾部分区
+2. 保持官方 `rootfs` 大小（自动解析 `parameter.txt` 偏移与 `ROOTFS_BLOCKS`），把 `userdata`（挂载为 `/overlay`，LuCI「磁盘空间」）扩到 **5 GiB**（可通过 `USERDATA_GIB` 调整），`opt:grow` 作为尾部分区，并动态计算 `RAW_SIZE_MB`
 3. `scripts/remove-official-services.sh` 按已安装 apk 数据库匹配并卸载这些预装服务
    及其 LuCI / i18n 包：Aria2、动态 DNS、硬盘休眠、带宽监控、Watchcat、Adblock、
    miniDLNA、网络共享（samba4 / ksmbd / wsdd2）、SmartDNS、UPnP。
@@ -36,7 +36,7 @@ GitHub Actions 工作流 **Build r3swrt from official rootfs**
    ttyd、Argon、eMMC、防火墙、Docker 相关包以及后续注入的
    OpenClash / Lucky / AdGuard Home 等不会被匹配。
 4. 写入首次启动网络默认值：`br-lan` 桥接 `eth0`，LAN 地址 **`192.168.2.254/24`**；`wan` / `wan6` 使用 `eth1`（`dhcp` / `dhcpv6`）
-5. 预置 OpenClash Mihomo Smart 核心和 GeoIP / GeoSite
+5. 自动检测官方 `lib/modules/<kernel>` 版本与 `DISTRIB_RELEASE` 系列号：仅在 `kmod-inet-diag` 未安装且内核树确含 `inet_diag.ko*` 时生成匹配版本的假包；预置 OpenClash Mihomo Smart 核心和 GeoIP / GeoSite；克隆 `sd-fuse_rk3566` 时优先匹配 `kernel-<major.minor>.y` 分支（不存在则回退 `kernel-6.1.y`）
 6. `scripts/inject-prebuilt.sh` 从 ImmortalWrt `packages-25.12`
    （`aarch64_generic`）和锁定版本的 Lucky / Aurora apk 注入用户态。
    官方 rootfs 路径下不做版本钉死，但注入后审计包清单：只许新增，不许替换底包。
@@ -49,7 +49,9 @@ GitHub Actions 工作流 **Build r3swrt from official rootfs**
    `busybox`（带友善的 `blkid`/`losetup`）、`procd`（`sbin/init`）和
    `hostapd`（依赖更新的 ucode）保持不动。
 8. `scripts/relocate-luci-wireguard.sh` 把 `luci-proto-wireguard` 的菜单
-   从状态页改到 **服务 → WireGuard**
+   从状态页改到 **服务 → WireGuard**；并在 `/etc/apk/world` 中将
+   `busybox`/`procd`/`procd-seccomp`/`procd-ujail`/`netifd` 锁死在官方版本，
+   同时注释掉 `distfeeds.list` 中不兼容的上游 `targets/rockchip/armv8/packages` 源
 9. 用友善官方 `sd-fuse` 重新打包 SD 镜像。`rootfs.img` 按官方 1280 MiB
    重建（补足 inode，并确认仍是 sparse）。官方 `userdata.img` 仍是 200 MiB
    文件系统；首次启动时 FriendlyWrt 会把 overlay 扩到 5 GiB 的 `userdata`

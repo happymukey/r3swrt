@@ -64,16 +64,24 @@ awk '/^P:/ { p=$0; sub(/^P:[[:space:]]*/, "", p); print p }' "$INSTALLED_DB" \
 echo "r3swrt: official rootfs, installing without version pins"
 
 # --- repositories ----------------------------------------------------------
-# ImmortalWrt 25.12 only. No OpenWrt feed: a newer libubox / ucode /
-# ca-bundle there would fight the official base.
-cat <<'EOF' > "$WORK/repositories"
-https://downloads.immortalwrt.org/releases/packages-25.12/aarch64_generic/base/packages.adb
-https://downloads.immortalwrt.org/releases/packages-25.12/aarch64_generic/luci/packages.adb
-https://downloads.immortalwrt.org/releases/packages-25.12/aarch64_generic/packages/packages.adb
-https://downloads.immortalwrt.org/releases/packages-25.12/aarch64_generic/routing/packages.adb
-https://downloads.immortalwrt.org/releases/packages-25.12/aarch64_generic/telephony/packages.adb
+# Detect OpenWrt release series from rootfs (fallback 25.12).
+OPENWRT_SERIES="25.12"
+if [ -f "$ROOTFS/etc/openwrt_release" ]; then
+    rel="$(grep '^DISTRIB_RELEASE=' "$ROOTFS/etc/openwrt_release" | head -n1 | cut -d= -f2 | tr -d "\"'" || true)"
+    if [[ "$rel" =~ ^([0-9]+\.[0-9]+) ]]; then
+        OPENWRT_SERIES="${BASH_REMATCH[1]}"
+    fi
+fi
+# ImmortalWrt packages-<series> only. No OpenWrt feed: a newer libubox /
+# ucode / ca-bundle there would fight the official base.
+cat <<EOF > "$WORK/repositories"
+https://downloads.immortalwrt.org/releases/packages-${OPENWRT_SERIES}/aarch64_generic/base/packages.adb
+https://downloads.immortalwrt.org/releases/packages-${OPENWRT_SERIES}/aarch64_generic/luci/packages.adb
+https://downloads.immortalwrt.org/releases/packages-${OPENWRT_SERIES}/aarch64_generic/packages/packages.adb
+https://downloads.immortalwrt.org/releases/packages-${OPENWRT_SERIES}/aarch64_generic/routing/packages.adb
+https://downloads.immortalwrt.org/releases/packages-${OPENWRT_SERIES}/aarch64_generic/telephony/packages.adb
 EOF
-echo "r3swrt: no local package indexes (official rootfs)"
+echo "r3swrt: no local package indexes (official rootfs, series=$OPENWRT_SERIES)"
 
 # Tier 1 + tier 2. Names already in the official rootfs are skipped;
 # asking the feed for them as well can conflict with the installed
