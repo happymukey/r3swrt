@@ -15,9 +15,9 @@ OFFICIAL_URL="https://github.com/friendlyarm/Actions-FriendlyWrt/releases/downlo
 OFFICIAL_SHA256="1c4b9b31fbef500765687a33115e2fd5df6e53a1cfbefce965e9534f3e9f5a96"
 APK_STATIC_URL="https://dl-cdn.alpinelinux.org/alpine/edge/main/x86_64/apk-tools-static-3.0.15-r1.apk"
 APK_STATIC_SHA256="36928484b59f36b321ab5bddc7332f6351c72fab841b53e777e52f9fa1e8a680"
-# rootfs stays the official 1280 MiB. Docker and extra files live on
-# /opt (data-root /opt/docker). That partition is the public space.
-ROOTFS_BLOCKS=327680
+# Root filesystem is the writable overlay. Official size is 1280 MiB;
+# expand it to 5 GiB. userdata stays 1536 MiB, opt stays the grow tail.
+ROOTFS_BLOCKS=1310720
 
 rm -rf "$WORK"
 mkdir -p "$WORK" "$ART"
@@ -31,10 +31,20 @@ tar --no-same-owner -xzf images.tgz
 IMGDIR="$WORK/friendlywrt25-rk3566"
 [ -f "$IMGDIR/rootfs.img" ] && [ -f "$IMGDIR/kernel.img" ] && [ -f "$IMGDIR/uboot.img" ]
 
-echo "r3swrt: keep the official partition map (rootfs 1280 MiB)"
-grep -q '0x00280000@0x00046000(rootfs),0x00300000@0x002c6000(userdata:grow),-@0x005c6000(opt:grow)' \
-    "$IMGDIR/parameter.txt"
-
+echo "r3swrt: expand rootfs overlay to 5 GiB"
+PARAM="$IMGDIR/parameter.txt"
+python3 - "$PARAM" << 'PY'
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+text = p.read_text()
+old = "0x00280000@0x00046000(rootfs),0x00300000@0x002c6000(userdata:grow),-@0x005c6000(opt:grow)"
+new = "0x00A00000@0x00046000(rootfs),0x00300000@0x00A46000(userdata:grow),-@0x00D46000(opt:grow)"
+if old not in text:
+    raise SystemExit("parameter.txt rootfs layout not the expected official map")
+p.write_text(text.replace(old, new, 1))
+print(p.read_text())
+PY
 simg2img "$IMGDIR/rootfs.img" "$WORK/rootfs.raw"
 mkdir -p "$WORK/mnt" "$WORK/rootfs"
 mount -o loop "$WORK/rootfs.raw" "$WORK/mnt"
@@ -124,11 +134,20 @@ git clone --depth 1 -b kernel-6.1.y https://github.com/friendlyarm/sd-fuse_rk356
 INODES=$(( $(find "$WORK/rootfs" | wc -l) + 8192 ))
 MKE2FS="$WORK/sd-fuse/tools/mke2fs"
 [ -x "$MKE2FS" ] || MKE2FS="$WORK/sd-fuse/tools/$(uname -m)/mke2fs"
+# FriendlyElec's mke2fs 1.45.4 segfaults while copying into a 5 GiB image.
+# Make the official 1280 MiB filesystem, then grow it. Features stay intact.
 MKE2FS_CONFIG="$WORK/sd-fuse/tools/mke2fs.conf" \
     "$MKE2FS" -0 -E android_sparse -t ext4 -L rootfs -M /root -b 4096 \
-    -N "$INODES" -d "$WORK/rootfs" "$IMGDIR/rootfs.img" "$ROOTFS_BLOCKS"
+    -N "$INODES" -d "$WORK/rootfs" "$IMGDIR/rootfs.img" 327680
 
-echo "r3swrt: check repacked rootfs is still the official 1280 MiB"
+echo "r3swrt: grow rootfs filesystem to 5 GiB"
+simg2img "$IMGDIR/rootfs.img" "$WORK/rootfs.raw"
+truncate -s $((ROOTFS_BLOCKS * 4096)) "$WORK/rootfs.raw"
+resize2fs "$WORK/rootfs.raw"
+img2simg "$WORK/rootfs.raw" "$IMGDIR/rootfs.img"
+rm -f "$WORK/rootfs.raw"
+
+echo "r3swrt: check repacked rootfs is 5 GiB and still sparse"
 python3 - "$IMGDIR/rootfs.img" "$ROOTFS_BLOCKS" << 'PY'
 import struct, sys
 data = open(sys.argv[1], "rb").read(28)
@@ -138,29 +157,16 @@ if magic != 0xED26FF3A or total_blks != int(sys.argv[2]):
 print(f"rootfs {total_blks * blk / 1024 / 1024:.0f} MiB")
 PY
 
-# Official opt.img is a 200 MiB filesystem. Grow it to the 5 GiB
-# partition created below. First boot still runs resize2fs, so a
-# larger card gets the rest of the disk on top of this.
-echo "r3swrt: grow /opt (docker and shared files) to 5 GiB"
-OPT_BYTES=$((8469000000 - 0x5c6000 * 512))
-OPT_BYTES=$((OPT_BYTES / 4096 * 4096))
-simg2img "$IMGDIR/opt.img" "$WORK/opt.raw"
-truncate -s "$OPT_BYTES" "$WORK/opt.raw"
-resize2fs "$WORK/opt.raw"
-img2simg "$WORK/opt.raw" "$IMGDIR/opt.img"
-rm -f "$WORK/opt.raw"
-
 echo "r3swrt: pack SD image from official kernel and U-Boot"
 # mk-sd-image.sh reads ./tools and <script>/<osname>/parameter.txt,
 # so the image dir has to sit inside the sd-fuse tree and we must run
 # from there. Output lands in sd-fuse/out/.
 ln -sfn "$IMGDIR" "$WORK/sd-fuse/friendlywrt25-rk3566"
 mkdir -p "$WORK/sd-fuse/out"
-# opt starts at 0x5c6000 sectors. 8469 decimal MB makes that partition 5 GiB.
-# userdata stays the official 1536 MiB partition.
+# opt starts at 0xD46000 sectors. 8192 decimal MB leaves it about 1 GiB.
 (
     cd "$WORK/sd-fuse"
-    RAW_SIZE_MB=8469 SDFUSE_NONINTERACTIVE=y \
+    RAW_SIZE_MB=8192 SDFUSE_NONINTERACTIVE=y \
         ./mk-sd-image.sh friendlywrt25-rk3566 R3S-Series-r3swrt-official-25.12.img
 )
 mv "$WORK/sd-fuse/out/R3S-Series-r3swrt-official-25.12.img" \
