@@ -138,6 +138,8 @@ CONFIG_BPF_TOOLCHAIN_NONE=y
 # CONFIG_PACKAGE_luci-app-nlbwmon is not set
 # CONFIG_PACKAGE_luci-i18n-nlbwmon-zh-cn is not set
 # CONFIG_PACKAGE_luci-i18n-nlbwmon-en is not set
+# luci-app-nlbwmon dependency; statistics/dashboard are also off
+# CONFIG_PACKAGE_luci-lib-chartjs is not set
 # 5. Watchcat
 # CONFIG_PACKAGE_watchcat is not set
 # CONFIG_PACKAGE_luci-app-watchcat is not set
@@ -153,6 +155,16 @@ CONFIG_BPF_TOOLCHAIN_NONE=y
 # CONFIG_PACKAGE_luci-app-minidlna is not set
 # CONFIG_PACKAGE_luci-i18n-minidlna-zh-cn is not set
 # CONFIG_PACKAGE_luci-i18n-minidlna-en is not set
+# miniDLNA-only media libraries independently selected by 01-nanopi
+# CONFIG_PACKAGE_libexif is not set
+# CONFIG_PACKAGE_libffmpeg is not set
+# CONFIG_PACKAGE_libffmpeg-audio-dec is not set
+# CONFIG_PACKAGE_libffmpeg-mini is not set
+# CONFIG_PACKAGE_libflac is not set
+# CONFIG_PACKAGE_libid3tag is not set
+# CONFIG_PACKAGE_libjpeg-turbo is not set
+# CONFIG_PACKAGE_libogg is not set
+# CONFIG_PACKAGE_libvorbis is not set
 # 8. Network Shares / 网络共享 (Samba4 + ksmbd)
 # CONFIG_PACKAGE_samba4-libs is not set
 # CONFIG_PACKAGE_samba4-server is not set

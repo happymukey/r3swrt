@@ -183,7 +183,10 @@ echo "r3swrt: injected packages:"
 comm -13 "$WORK/before.txt" "$WORK/after.txt" | sed 's/^/  + /'
 
 # User-disabled services must stay out of the firmware after injection.
+# Then move WireGuard from LuCI Status to Services (ACL stays intact).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+bash "$SCRIPT_DIR/cleanup-disabled-services.sh" "$ROOTFS"
+bash "$SCRIPT_DIR/move-wireguard-menu.sh" "$ROOTFS"
 bash "$SCRIPT_DIR/verify-config.sh" --rootfs "$ROOTFS"
 
 echo "r3swrt: prebuilt injection done, $(wc -l < "$WORK/after.txt") packages total"

@@ -56,13 +56,13 @@ excluded_pkg() {
             return 0 ;;
         hd-idle|luci-app-hd-idle|luci-i18n-hd-idle-*)
             return 0 ;;
-        nlbwmon|luci-app-nlbwmon|luci-i18n-nlbwmon-*)
+        nlbwmon|luci-app-nlbwmon|luci-i18n-nlbwmon-*|luci-lib-chartjs)
             return 0 ;;
         watchcat|luci-app-watchcat|luci-i18n-watchcat-*)
             return 0 ;;
         adblock|adblock-*|luci-app-adblock|luci-app-adblock-*|luci-i18n-adblock-*)
             return 0 ;;
-        minidlna|luci-app-minidlna|luci-i18n-minidlna-*)
+        minidlna|luci-app-minidlna|luci-i18n-minidlna-*|libexif|libffmpeg|libffmpeg-*|libflac|libid3tag|libjpeg-turbo|libogg|libvorbis)
             return 0 ;;
         samba4|samba4-*|luci-app-samba4|luci-i18n-samba4-*|ksmbd|ksmbd-*|kmod-fs-ksmbd|luci-app-ksmbd|luci-i18n-ksmbd-*|wsdd2)
             return 0 ;;
@@ -173,6 +173,54 @@ verify_rootfs() {
             missing=1
         fi
     done
+
+    # Leftover default configs / uci-defaults / LuCI menus for those services.
+    for cfg in aria2 ddns hd-idle nlbwmon watchcat adblock minidlna \
+               samba samba4 ksmbd smartdns upnpd; do
+        if [ -e "$rootfs/etc/config/$cfg" ]; then
+            echo "INCLUDED etc/config/$cfg (leftover config of a disabled service)" >&2
+            missing=1
+        fi
+    done
+    for app in aria2 ariang ddns hd-idle nlbwmon watchcat adblock minidlna \
+               samba4 ksmbd smartdns upnp; do
+        if [ -e "$rootfs/usr/share/luci/menu.d/luci-app-${app}.json" ]; then
+            echo "INCLUDED luci menu luci-app-${app}.json (leftover of a disabled service)" >&2
+            missing=1
+        fi
+    done
+    if [ -d "$rootfs/etc/uci-defaults" ]; then
+        while IFS= read -r f; do
+            echo "INCLUDED ${f#$rootfs/} (leftover uci-defaults of a disabled service)" >&2
+            missing=1
+        done < <(find "$rootfs/etc/uci-defaults" -maxdepth 1 -type f \( \
+            -name '*watchcat*' -o -name '*adblock*' -o -name '*aria2*' \
+            -o -name '*ddns*' -o -name '*hd-idle*' -o -name '*nlbwmon*' \
+            -o -name '*minidlna*' -o -name '*samba*' -o -name '*ksmbd*' \
+            -o -name '*smartdns*' -o -name '*upnp*' -o -name '*miniupnpd*' \
+        \) 2>/dev/null || true)
+    fi
+
+    # After luci-proto-wireguard is injected, the menu must sit under Services.
+    local wg_menu="$rootfs/usr/share/luci/menu.d/luci-proto-wireguard.json"
+    local wg_acl="$rootfs/usr/share/rpcd/acl.d/luci-wireguard.json"
+    if [ -f "$wg_menu" ]; then
+        if grep -q '"admin/status/wireguard"' "$wg_menu"; then
+            echo "INCLUDED WireGuard still under LuCI Status" >&2
+            missing=1
+        elif ! grep -q '"admin/services/wireguard"' "$wg_menu"; then
+            echo "MISSING WireGuard LuCI menu under Services" >&2
+            missing=1
+        else
+            echo "OK      WireGuard LuCI menu under Services"
+        fi
+        if [ -f "$wg_acl" ]; then
+            echo "OK      WireGuard ACL present"
+        else
+            echo "MISSING WireGuard ACL $wg_acl" >&2
+            missing=1
+        fi
+    fi
 
     if [ "$missing" -ne 0 ]; then
         echo "r3swrt: rootfs verification failed, refusing to package" >&2

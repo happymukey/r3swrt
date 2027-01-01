@@ -49,6 +49,8 @@ inet-diag、wireguard）。其余用户态一律用现成 apk，编译不再带 
 由 `configs/07-r3swrt` 显式关闭，并由校验脚本拦截）：
 Aria2、动态 DNS、硬盘休眠、带宽监控、Watchcat、Adblock、miniDLNA、
 网络共享（Samba4/ksmbd）、SmartDNS、UPnP。
+对应的默认配置、uci-defaults 和仅被这些服务使用的依赖库一并去掉。
+WireGuard 的 LuCI 入口从「状态」改到「服务」，ACL 不变。
 
 注意 DNS 链路：OpenClash 与 AdGuard Home 都想接管 53 端口。
 建议二选一作为 DNS 入口，例如 AdGuard Home 做上游过滤、
@@ -81,6 +83,8 @@ configs/07-r3swrt                 软件包选择片段
 scripts/inject-packages.sh        裁剪配置 + 配置片段 + OpenClash 核心
 scripts/inject-prebuilt.sh        打包阶段注入预编译 apk
 scripts/verify-config.sh          构建前校验编译/注入分工，并确认禁用服务未进入配置或 rootfs
+scripts/cleanup-disabled-services.sh  清除禁用服务残留配置与文件
+scripts/move-wireguard-menu.sh    把 WireGuard LuCI 菜单移到服务
 ```
 
 ## 许可

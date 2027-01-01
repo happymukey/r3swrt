@@ -41,6 +41,8 @@ PRUNE_PKGS=(
     nlbwmon samba4-libs samba4-server samba4-client samba4-admin samba4-utils
     ksmbd-server ksmbd-avahi-service ksmbd-hotplug kmod-fs-ksmbd wsdd2
     smartdns sqm-scripts vsftpd watchcat
+    libexif libffmpeg libffmpeg-audio-dec libffmpeg-mini libflac libid3tag
+    libjpeg-turbo libogg libvorbis luci-lib-chartjs
     luci-app-adblock luci-app-aria2 luci-app-commands luci-app-ddns
     luci-app-hd-idle luci-app-minidlna luci-app-nlbwmon luci-app-samba4
     luci-app-ksmbd luci-app-smartdns luci-app-sqm luci-app-statistics
@@ -58,6 +60,8 @@ if [ -f configs/rockchip/01-nanopi ]; then
     sed -i -E '/^#? ?CONFIG_PACKAGE_(aria2|ariang|webui-aria2|ddns-scripts|hd-idle|nlbwmon|watchcat|adblock|minidlna|samba4|ksmbd|kmod-fs-ksmbd|smartdns|miniupnpd|wsdd2)([=[:space:]-]|$)/d' configs/rockchip/01-nanopi
     sed -i -E '/^#? ?CONFIG_PACKAGE_luci-app-(aria2|ariang|ddns|hd-idle|nlbwmon|watchcat|adblock|minidlna|samba4|ksmbd|smartdns|upnp)(=y| is not set)?$/d' configs/rockchip/01-nanopi
     sed -i -E '/^#? ?CONFIG_PACKAGE_luci-i18n-(aria2|ariang|ddns|hd-idle|nlbwmon|watchcat|adblock|minidlna|samba4|ksmbd|smartdns|upnp)-/d' configs/rockchip/01-nanopi
+    # Orphaned libraries that 01-nanopi selects only for the disabled services.
+    sed -i -E '/^#? ?CONFIG_PACKAGE_(libexif|libffmpeg|libffmpeg-audio-dec|libffmpeg-mini|libflac|libid3tag|libjpeg-turbo|libogg|libvorbis|luci-lib-chartjs)(=y| is not set)?$/d' configs/rockchip/01-nanopi
     sed -i -E '/^#? ?CONFIG_PACKAGE_collectd-mod-/d' configs/rockchip/01-nanopi
     sed -i -E '/^CONFIG_ALL_KMODS=y$/d' configs/rockchip/01-nanopi
     sed -i -E '/^CONFIG_ALL_NONSHARED=y$/d' configs/rockchip/01-nanopi
@@ -147,6 +151,31 @@ exit 0
 EOF
 chmod 755 friendlywrt/files/etc/uci-defaults/98-apk-untrusted
 echo "r3swrt: LuCI will allow unsigned apk installs"
+
+# First-boot cleanup of any leftover UCI/config from the disabled services,
+# and a safety net that keeps WireGuard under LuCI Services.
+cat > friendlywrt/files/etc/uci-defaults/96-r3swrt-wireguard-menu <<'EOF'
+#!/bin/sh
+MENU="/usr/share/luci/menu.d/luci-proto-wireguard.json"
+[ -f "$MENU" ] || exit 0
+sed -i 's|"admin/status/wireguard"|"admin/services/wireguard"|' "$MENU"
+exit 0
+EOF
+chmod 755 friendlywrt/files/etc/uci-defaults/96-r3swrt-wireguard-menu
+
+cat > friendlywrt/files/etc/uci-defaults/97-r3swrt-cleanup-disabled <<'EOF'
+#!/bin/sh
+# Drop leftover UCI configs from services that are not packaged.
+for cfg in aria2 ddns hd-idle nlbwmon watchcat adblock minidlna \
+           samba samba4 ksmbd smartdns upnpd; do
+	[ -f "/etc/config/$cfg" ] && rm -f "/etc/config/$cfg"
+	uci -q delete "$cfg" 2>/dev/null || true
+done
+uci commit >/dev/null 2>&1 || true
+exit 0
+EOF
+chmod 755 friendlywrt/files/etc/uci-defaults/97-r3swrt-cleanup-disabled
+echo "r3swrt: first-boot WireGuard Services menu + disabled-service cleanup"
 
 # --- package selection ------------------------------------------------------
 # $R3SWRT_ROOT is the r3swrt repository checkout (set by the workflow).

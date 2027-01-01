@@ -145,10 +145,11 @@ jobs:
         fi
         ccache -s || true
 
-    - name: Verify excluded services are absent from compiled rootfs
+    - name: Clean leftovers and verify excluded services
       run: |
-        bash scripts/verify-config.sh --rootfs \
-          project/friendlywrt/build_dir/target-aarch64_generic_musl/root-rockchip
+        ROOTFS=project/friendlywrt/build_dir/target-aarch64_generic_musl/root-rockchip
+        bash scripts/cleanup-disabled-services.sh "$ROOTFS"
+        bash scripts/verify-config.sh --rootfs "$ROOTFS"
 
     - name: Trim ccache
       if: always()
