@@ -26,7 +26,7 @@ GitHub Actions 工作流 **Build r3swrt from official rootfs**
    `images-R3S-Series-FriendlyWrt-*.tgz` 镜像包；文件名取自官方资源列表。
    若 GitHub 提供资源 `digest`（`sha256:...`）则按该值校验，否则确认下载结果是非空 gzip tar 包。
    然后按解压结果定位含 `kernel.img`、`uboot.img`、`rootfs.img` 的镜像目录
-2. 把 `rootfs` 分区扩到 **5 GiB**，`userdata` 保持 **1536 MiB**，`opt:grow` 作为尾部分区
+2. 保持官方 `rootfs` **1280 MiB**（1.25 GiB），把 `userdata`（挂载为 `/overlay`，LuCI「磁盘空间」）扩到 **5 GiB**，`opt:grow` 作为尾部分区
 3. `scripts/remove-official-services.sh` 按已安装 apk 数据库匹配并卸载这些预装服务
    及其 LuCI / i18n 包：Aria2、动态 DNS、硬盘休眠、带宽监控、Watchcat、Adblock、
    miniDLNA、网络共享（samba4 / ksmbd / wsdd2）、SmartDNS、UPnP。
@@ -35,7 +35,7 @@ GitHub Actions 工作流 **Build r3swrt from official rootfs**
    （例如 minidlna 的媒体库、samba 的 avahi/dbus）。
    ttyd、Argon、eMMC、防火墙、Docker 相关包以及后续注入的
    OpenClash / Lucky / AdGuard Home 等不会被匹配。
-4. 写入首次启动网络默认值：WAN `eth0`，LAN `eth1`，LAN 地址 **`192.168.2.254`**
+4. 写入首次启动网络默认值：`br-lan` 桥接 `eth0`，LAN 地址 **`192.168.2.254/24`**；`wan` / `wan6` 使用 `eth1`（`dhcp` / `dhcpv6`）
 5. 预置 OpenClash Mihomo Smart 核心和 GeoIP / GeoSite
 6. `scripts/inject-prebuilt.sh` 从 ImmortalWrt `packages-25.12`
    （`aarch64_generic`）和锁定版本的 Lucky / Aurora apk 注入用户态。
@@ -50,9 +50,10 @@ GitHub Actions 工作流 **Build r3swrt from official rootfs**
    `hostapd`（依赖更新的 ucode）保持不动。
 8. `scripts/relocate-luci-wireguard.sh` 把 `luci-proto-wireguard` 的菜单
    从状态页改到 **服务 → WireGuard**
-9. 用友善官方 `sd-fuse` 重新打包 SD 镜像。FriendlyElec 的 `mke2fs` 1.45.4
-   在直接写入 5 GiB 时会崩溃，所以先按官方 1280 MiB 建文件系统，再用
-   `resize2fs` 扩到 5 GiB。
+9. 用友善官方 `sd-fuse` 重新打包 SD 镜像。`rootfs.img` 按官方 1280 MiB
+   重建（补足 inode，并确认仍是 sparse）。官方 `userdata.img` 仍是 200 MiB
+   文件系统；首次启动时 FriendlyWrt 会把 overlay 扩到 5 GiB 的 `userdata`
+   分区。`RAW_SIZE_MB=8192`，保证打包镜像在 `opt` 起始位置之后仍有空间。
 
 ## 预装软件
 
@@ -71,7 +72,7 @@ GitHub Actions 工作流 **Build r3swrt from official rootfs**
 建议二选一作为 DNS 入口，例如 AdGuard Home 做上游过滤、
 OpenClash 只做分流，或反过来，不要两个同时劫持 53。
 
-分区布局：rootfs 5 GiB、userdata 1536 MiB、`opt:grow`。
+分区布局：rootfs 1280 MiB（1.25 GiB）、userdata（`/overlay`）5 GiB、`opt:grow`。
 
 ## 构建
 
@@ -94,6 +95,7 @@ sudo -E bash scripts/build-official-rootfs.sh
 ## 刷机与默认信息
 
 - 默认后台：`192.168.2.254`（友善官方默认 192.168.2.1）
+- 网口：LAN 为 `eth0`（`br-lan`），WAN 为 `eth1`
 - 账号：`root`，密码：`password` —— **首次登录立即修改**
 - 全量刷机：解压 `img.gz` 后写 TF 卡启动，或按友善官方 Wiki 用
   RKDevTool / eflasher 写 eMMC
@@ -105,7 +107,7 @@ sudo -E bash scripts/build-official-rootfs.sh
 
 ```
 .github/workflows/build-official-rootfs.yml  基于官方镜像打包（不编译内核）
-scripts/build-official-rootfs.sh             下载官方镜像、扩分区、注入、重打包
+scripts/build-official-rootfs.sh             下载官方镜像、调整 userdata 分区、注入、重打包
 scripts/remove-official-services.sh          注入前卸载不用的预装服务
 scripts/inject-prebuilt.sh                   注入预编译 apk
 scripts/upgrade-security-packages.sh         升级 25.12.7 安全公告涉及的用户态包
