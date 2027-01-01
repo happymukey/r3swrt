@@ -11,12 +11,12 @@ fi
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="${R3SWRT_WORK:-$REPO/.official-work}"
 ART="$REPO/artifact"
-OFFICIAL_ASSET="images-R3S-Series-FriendlyWrt-25.12.tgz"
 OFFICIAL_RELEASES_API="https://api.github.com/repos/friendlyarm/Actions-FriendlyWrt/releases?per_page=20"
 # OFFICIAL_URL may be set by the caller to pin a specific package.
 OFFICIAL_URL="${OFFICIAL_URL:-}"
 OFFICIAL_SHA256=""
 OFFICIAL_BASE_TAG=""
+OFFICIAL_ASSET_NAME=""
 APK_STATIC_URL="https://dl-cdn.alpinelinux.org/alpine/edge/main/x86_64/apk-tools-static-3.0.15-r1.apk"
 APK_STATIC_SHA256="36928484b59f36b321ab5bddc7332f6351c72fab841b53e777e52f9fa1e8a680"
 # Root filesystem is the writable overlay. Official size is 1280 MiB;
@@ -40,7 +40,7 @@ github_api_get() {
     curl -fsSL --retry 5 --retry-delay 2 "${hdr[@]}" -o "$dest" "$url"
 }
 
-echo "r3swrt: resolve latest FriendlyWrt 25.12 R3S release"
+echo "r3swrt: resolve latest FriendlyWrt R3S release asset"
 if github_api_get "$OFFICIAL_RELEASES_API" "$WORK/friendlywrt-releases.json"; then
     :
 elif [ -z "$OFFICIAL_URL" ]; then
@@ -52,13 +52,17 @@ else
 fi
 
 mapfile -t official_resolved < <(
-    python3 - "$OFFICIAL_ASSET" "$WORK/friendlywrt-releases.json" "$OFFICIAL_URL" << 'PY'
+    python3 - "$WORK/friendlywrt-releases.json" "$OFFICIAL_URL" << 'PY'
 import json
+import re
 import sys
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
-asset_name, releases_path, override_url = sys.argv[1], Path(sys.argv[2]), sys.argv[3]
+releases_path, override_url = Path(sys.argv[1]), sys.argv[2]
+ASSET_RE = re.compile(r"^images-R3S-Series-FriendlyWrt-.*\.tgz$")
+VERSION_RE = re.compile(r"^images-R3S-Series-FriendlyWrt-(.+)\.tgz$")
+PURE_VERSION_RE = re.compile(r"^\d+(?:\.\d+)*$")
 
 def sha_from_digest(digest):
     if isinstance(digest, str) and digest.startswith("sha256:"):
@@ -75,6 +79,18 @@ def tag_from_url(url):
             return parts[idx + 1]
     return "custom"
 
+def asset_name_from_url(url):
+    name = unquote(urlparse(url).path.rstrip("/").split("/")[-1])
+    return name
+
+def version_key(name):
+    match = VERSION_RE.fullmatch(name)
+    version = match.group(1) if match else name
+    numbers = tuple(int(part) for part in re.findall(r"\d+", version))
+    # Same numeric version: prefer the unsuffixed image over variants such as -docker.
+    pure = 1 if PURE_VERSION_RE.fullmatch(version) else 0
+    return (numbers, pure, version)
+
 releases = []
 if releases_path.is_file() and releases_path.stat().st_size:
     try:
@@ -88,70 +104,98 @@ if releases_path.is_file() and releases_path.stat().st_size:
     elif not override_url:
         raise SystemExit("GitHub Releases API did not return a release list")
 
-def newest_asset():
+def matching_assets(rel):
+    found = []
+    for asset in rel.get("assets") or []:
+        name = asset.get("name") or ""
+        if ASSET_RE.fullmatch(name) and asset.get("browser_download_url"):
+            found.append(asset)
+    return found
+
+def newest_release_asset():
     ranked = []
     for rel in releases:
         if rel.get("draft"):
             continue
+        assets = matching_assets(rel)
+        if not assets:
+            continue
         stamp = rel.get("published_at") or rel.get("created_at") or ""
-        for asset in rel.get("assets") or []:
-            if asset.get("name") == asset_name and asset.get("browser_download_url"):
-                ranked.append((stamp, rel, asset))
-                break
+        ranked.append((stamp, rel, assets))
     if not ranked:
         return None
     ranked.sort(key=lambda item: item[0], reverse=True)
-    return ranked[0][1], ranked[0][2]
+    rel, assets = ranked[0][1], ranked[0][2]
+    asset = max(assets, key=lambda item: version_key(item.get("name") or ""))
+    return rel, asset
 
 if override_url:
     tag = tag_from_url(override_url)
+    name = asset_name_from_url(override_url)
     sha = ""
     matched = False
     for rel in releases:
         if rel.get("draft"):
             continue
         for asset in rel.get("assets") or []:
-            if asset.get("browser_download_url") == override_url:
+            url = asset.get("browser_download_url") or ""
+            if url == override_url or (asset.get("name") == name and tag_from_url(url) == tag):
                 tag = rel.get("tag_name") or tag
+                name = asset.get("name") or name
                 sha = sha_from_digest(asset.get("digest"))
                 matched = True
                 break
         if matched:
             break
+    if not name:
+        raise SystemExit("OFFICIAL_URL is missing an asset filename")
     print(tag)
+    print(name)
     print(override_url)
     print(sha)
     raise SystemExit(0)
 
-picked = newest_asset()
+picked = newest_release_asset()
 if not picked:
-    raise SystemExit(f"no non-draft FriendlyWrt release contains {asset_name}")
+    raise SystemExit(
+        "no non-draft FriendlyWrt release contains an asset matching "
+        "^images-R3S-Series-FriendlyWrt-.*\\.tgz$"
+    )
 rel, asset = picked
 tag = rel.get("tag_name") or ""
+name = asset.get("name") or ""
 url = asset.get("browser_download_url") or ""
-if not tag or not url:
-    raise SystemExit("resolved FriendlyWrt release is missing tag_name or download URL")
+if not tag or not name or not url:
+    raise SystemExit("resolved FriendlyWrt release is missing tag, asset name, or download URL")
 print(tag)
+print(name)
 print(url)
 print(sha_from_digest(asset.get("digest")))
 PY
 )
 
-if [ "${#official_resolved[@]}" -lt 2 ] || [ -z "${official_resolved[0]}" ] || [ -z "${official_resolved[1]}" ]; then
-    echo "ERROR: could not resolve the official FriendlyWrt R3S 25.12 image" >&2
+if [ "${#official_resolved[@]}" -lt 3 ] || [ -z "${official_resolved[0]}" ] || [ -z "${official_resolved[1]}" ] || [ -z "${official_resolved[2]}" ]; then
+    echo "ERROR: could not resolve the official FriendlyWrt R3S image" >&2
     exit 1
 fi
 OFFICIAL_BASE_TAG="${official_resolved[0]}"
-OFFICIAL_URL="${official_resolved[1]}"
-OFFICIAL_SHA256="${official_resolved[2]:-}"
+OFFICIAL_ASSET_NAME="${official_resolved[1]}"
+OFFICIAL_URL="${official_resolved[2]}"
+OFFICIAL_SHA256="${official_resolved[3]:-}"
+export OFFICIAL_BASE_TAG OFFICIAL_ASSET_NAME OFFICIAL_URL
 printf '%s\n' "$OFFICIAL_BASE_TAG" > "$WORK/official-base-tag.txt"
+printf '%s\n' "$OFFICIAL_ASSET_NAME" > "$WORK/official-asset-name.txt"
 if [ -n "${GITHUB_ENV:-}" ]; then
-    echo "OFFICIAL_BASE_TAG=$OFFICIAL_BASE_TAG" >> "$GITHUB_ENV"
+    {
+        echo "OFFICIAL_BASE_TAG=$OFFICIAL_BASE_TAG"
+        echo "OFFICIAL_ASSET_NAME=$OFFICIAL_ASSET_NAME"
+    } >> "$GITHUB_ENV"
 fi
 echo "r3swrt: official base $OFFICIAL_BASE_TAG"
+echo "r3swrt: official asset $OFFICIAL_ASSET_NAME"
 echo "r3swrt: official url $OFFICIAL_URL"
 
-echo "r3swrt: download official R3S 25.12 image package"
+echo "r3swrt: download official R3S image package $OFFICIAL_ASSET_NAME"
 curl -fL --retry 5 --retry-delay 2 -o images.tgz "$OFFICIAL_URL"
 if [ ! -s images.tgz ]; then
     echo "ERROR: downloaded images.tgz is empty" >&2
@@ -166,8 +210,23 @@ else
 fi
 
 tar --no-same-owner -xzf images.tgz
-IMGDIR="$WORK/friendlywrt25-rk3566"
-[ -f "$IMGDIR/rootfs.img" ] && [ -f "$IMGDIR/kernel.img" ] && [ -f "$IMGDIR/uboot.img" ]
+IMGDIR=""
+while IFS= read -r -d '' rootfs_img; do
+    candidate="$(dirname "$rootfs_img")"
+    if [ -f "$candidate/kernel.img" ] && [ -f "$candidate/uboot.img" ]; then
+        if [ -n "$IMGDIR" ] && [ "$IMGDIR" != "$candidate" ]; then
+            echo "ERROR: multiple unpacked image directories contain rootfs.img, kernel.img, and uboot.img" >&2
+            exit 1
+        fi
+        IMGDIR="$candidate"
+    fi
+done < <(find "$WORK" -type f -name rootfs.img -print0)
+if [ -z "$IMGDIR" ]; then
+    echo "ERROR: unpacked tarball is missing a directory with rootfs.img, kernel.img, and uboot.img" >&2
+    exit 1
+fi
+IMGNAME="$(basename "$IMGDIR")"
+echo "r3swrt: unpacked official image directory $IMGNAME"
 
 echo "r3swrt: expand rootfs overlay to 5 GiB"
 PARAM="$IMGDIR/parameter.txt"
@@ -315,19 +374,19 @@ echo "r3swrt: pack SD image from official kernel and U-Boot"
 # mk-sd-image.sh reads ./tools and <script>/<osname>/parameter.txt,
 # so the image dir has to sit inside the sd-fuse tree and we must run
 # from there. Output lands in sd-fuse/out/.
-ln -sfn "$IMGDIR" "$WORK/sd-fuse/friendlywrt25-rk3566"
+ln -sfn "$IMGDIR" "$WORK/sd-fuse/$IMGNAME"
 mkdir -p "$WORK/sd-fuse/out"
 # opt starts at 0xD46000 sectors. 8192 decimal MB leaves it about 1 GiB.
 (
     cd "$WORK/sd-fuse"
     RAW_SIZE_MB=8192 SDFUSE_NONINTERACTIVE=y \
-        ./mk-sd-image.sh friendlywrt25-rk3566 R3S-Series-r3swrt-official-25.12.img
+        ./mk-sd-image.sh "$IMGNAME" R3S-Series-r3swrt-official-25.12.img
 )
 mv "$WORK/sd-fuse/out/R3S-Series-r3swrt-official-25.12.img" \
     "$ART/R3S-Series-r3swrt-official-25.12.img"
 gzip -f "$ART/R3S-Series-r3swrt-official-25.12.img"
 
-tar -C "$WORK" -czf "$ART/images-R3S-Series-r3swrt-official-25.12.tgz" friendlywrt25-rk3566
+tar -C "$WORK" -czf "$ART/images-R3S-Series-r3swrt-official-25.12.tgz" "$IMGNAME"
 (
     cd "$ART"
     sha256sum R3S-Series-r3swrt-official-25.12.img.gz \
