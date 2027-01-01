@@ -122,17 +122,23 @@ distfeeds, dest = Path(sys.argv[1]), Path(sys.argv[2])
 need = ("base", "packages", "luci", "routing")
 found = {}
 feed_re = re.compile(
-    r"^https?://\S+/packages/aarch64_generic/(base|packages|luci|routing)/packages\.adb$"
+    r"^https://downloads\.openwrt\.org/releases/\S+/packages/aarch64_generic/(base|packages|luci|routing)/packages\.adb$"
 )
 for raw in distfeeds.read_text().splitlines():
     line = raw.strip()
     if not line or line.startswith("#"):
         continue
+    if "immortalwrt" in line.lower():
+        raise SystemExit("ERROR: ImmortalWrt feed is not allowed in distfeeds.list: " + line)
     if "/targets/rockchip/armv8/packages" in line:
         continue
     match = feed_re.fullmatch(line)
     if match:
         found[match.group(1)] = line
+    elif "/packages/aarch64_generic/" in line:
+        raise SystemExit(
+            "ERROR: userspace upgrade feed must be official OpenWrt: " + line
+        )
 missing = [name for name in need if name not in found]
 if missing:
     raise SystemExit(
@@ -142,6 +148,8 @@ dest.write_text("".join(found[name] + "\n" for name in need))
 text = dest.read_text()
 if "targets/rockchip/armv8/packages" in text:
     raise SystemExit("ERROR: target feed leaked into temporary repositories list")
+if "immortalwrt" in text.lower() or "downloads.openwrt.org" not in text:
+    raise SystemExit("ERROR: temporary repositories list must use official OpenWrt feeds")
 if len(text.splitlines()) != 4:
     raise SystemExit("ERROR: temporary repositories list must contain exactly 4 feeds")
 PY
@@ -169,6 +177,7 @@ patterns = (
     "luci-theme-alpha", "luci-app-alpha-config",
     "luci-theme-aurora",
     "rtp2httpd", "luci-app-rtp2httpd", "luci-i18n-rtp2httpd-*",
+    "vlmcsd", "luci-app-vlmcsd", "luci-i18n-vlmcsd-*",
 )
 owned_prefixes = ("boot", "lib/modules", "lib/firmware", "etc/board.d")
 owned_exact = {"lib/upgrade/platform.sh"}

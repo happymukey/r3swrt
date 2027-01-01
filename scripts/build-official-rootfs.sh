@@ -616,11 +616,12 @@ for name in pin_names:
     print(f"  pinned {name}={versions[name]}")
 PY
 
-# The official distfeeds.list target line points at
-# downloads.openwrt.org/.../targets/rockchip/armv8/packages. That feed
-# ships kmods and base-files built for the upstream kernel, which does
-# not match FriendlyElec's 6.1 image. Commenting it out is safe because
-# the networking tools that feed would otherwise provide (ip-full,
+# The official distfeeds.list already points at downloads.openwrt.org.
+# Keep those official OpenWrt userspace feeds, but comment out the
+# targets/rockchip/armv8/packages line. That feed ships kmods and
+# base-files built for the upstream 6.12 kernel, which does not match
+# FriendlyElec's 6.1 image. Commenting it out is safe because the
+# networking tools that feed would otherwise provide (ip-full,
 # iptables-nft, xtables-nft, tc-tiny) stay preinstalled on this rootfs.
 # Other distfeeds lines stay enabled for architecture-independent
 # userspace packages.
@@ -637,6 +638,16 @@ fi
 sed -i 's|^\(https\?://[^ ]*/targets/rockchip/armv8/packages/.*\)|# disabled by r3swrt (incompatible upstream kernel/base-files feed): \1|' "$DISTFEEDS"
 if grep -Eq '^https?://[^ ]*/targets/rockchip/armv8/packages/' "$DISTFEEDS"; then
     echo "ERROR: upstream target feed is still enabled in $DISTFEEDS" >&2
+    cat "$DISTFEEDS" >&2
+    exit 1
+fi
+if grep -qi 'immortalwrt' "$DISTFEEDS"; then
+    echo "ERROR: ImmortalWrt feed is still present in $DISTFEEDS" >&2
+    cat "$DISTFEEDS" >&2
+    exit 1
+fi
+if ! grep -Eq '^https://downloads\.openwrt\.org/releases/.+/packages/aarch64_generic/base/packages\.adb$' "$DISTFEEDS"; then
+    echo "ERROR: official OpenWrt base feed missing from $DISTFEEDS" >&2
     cat "$DISTFEEDS" >&2
     exit 1
 fi

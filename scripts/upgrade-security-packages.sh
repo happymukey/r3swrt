@@ -9,18 +9,16 @@
 # replaced. busybox, procd and hostapd stay on the official image;
 # see the skip notes below.
 #
-# Feed choice: ImmortalWrt packages-25.12 aarch64_generic/base and
-# OpenWrt 25.12.7 aarch64_generic/base both ship the patched versions
-# (uhttpd 2026.11.05~93b05e0b-r3, dnsmasq 2.93-r6, odhcpd
-# 2026.12.14~f2d9ebda-r1). This script uses the ImmortalWrt feed that
-# the rest of the official-rootfs flow already trusts. Packages are
+# Feed choice: official OpenWrt packages-25.12 aarch64_generic/base
+# ships the 25.12.7 patched versions (uhttpd 2026.11.05~93b05e0b-r3,
+# dnsmasq 2.93-r6, odhcpd 2026.12.14~f2d9ebda-r1). Packages are
 # fetched by exact filename and installed from local files with empty
 # repositories, so the solver cannot pull a newer libc or any other
 # base library.
 #
 # Skipped on FriendlyWrt-2026-10-13:
 #   busybox 1.37.0-r6 — official BusyBox ships sbin/blkid and
-#     sbin/losetup. ImmortalWrt/OpenWrt 1.37.0-r8 does not. Those
+#     sbin/losetup. OpenWrt 1.37.0-r8 does not. Those
 #     applets are used by FriendlyElec storage/board scripts.
 #     DISTRIB_TAINTS also lists busybox.
 #   procd 2026.03.13~58eb263d-r1 — provides sbin/init. Replacing PID 1
@@ -50,7 +48,7 @@ if [ -f "$ROOTFS/etc/openwrt_release" ]; then
         OPENWRT_SERIES="${BASH_REMATCH[1]}"
     fi
 fi
-FEED_BASE="https://downloads.immortalwrt.org/releases/packages-${OPENWRT_SERIES}/aarch64_generic/base"
+FEED_BASE="https://downloads.openwrt.org/releases/packages-${OPENWRT_SERIES}/aarch64_generic/base"
 
 # Minimum patched versions from OpenWrt 25.12.7 / the upstream advisories.
 UHTTPD_MIN="2026.11.05~93b05e0b"

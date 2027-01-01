@@ -1,6 +1,6 @@
 #!/bin/bash
 # Move the injected luci-proto-wireguard UI from Status to Services.
-# Official/ImmortalWrt luci-proto-wireguard registers
+# Official OpenWrt luci-proto-wireguard registers
 # admin/status/wireguard. r3swrt wants it under Services next to the
 # other user-facing apps. The view path and rpcd ACL stay unchanged.
 #

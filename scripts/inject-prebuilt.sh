@@ -4,12 +4,19 @@
 # Injects userspace packages into an unpacked official FriendlyWrt
 # rootfs. Tier 1 (extra LuCI/Go packages) and tier 2 (non-essential
 # default userspace) are installed from prebuilt .apk feeds:
-#   - ImmortalWrt packages-25.12 feed only (openclash, adguardhome,
-#     rtp2httpd, vlmcsd, ruby, ...)
+#   - official OpenWrt packages-<series> feed (adguardhome, ruby,
+#     wireguard-tools, git, vim, ...)
 #   - latest GitHub Releases .apk/.zip assets (verified via SHA-256 digest)
 #     for Lucky 3.x (FloatingDream528/luci-app-lucky, override LUCKY_TAG),
 #     Alpha theme + config (derisamedia/luci-theme-alpha, override ALPHA_TAG),
-#     and Aurora theme (eamonxg/luci-theme-aurora, override AURORA_TAG).
+#     Aurora theme (eamonxg/luci-theme-aurora, override AURORA_TAG),
+#     OpenClash (vernesong/OpenClash, override OPENCLASH_TAG),
+#     and rtp2httpd (stackia/rtp2httpd, override RTP2HTTPD_TAG).
+#   - vlmcsd / luci-app-vlmcsd / luci-i18n-vlmcsd-zh-cn are not in
+#     official OpenWrt feeds; those three APKs only are fetched by
+#     exact filename from ImmortalWrt packages-<series> and verified
+#     against that feed's sha256sums. ImmortalWrt is never added to
+#     the router runtime feeds.
 # Argon theme/config is intentionally excluded (removed in remove-official-services.sh).
 # Kernel, U-Boot, rkbin and kmods stay on the vendor 6.1 image and
 # are never pulled from upstream feeds (those are built for kernel 6.12).
@@ -56,9 +63,8 @@ fi
 echo "r3swrt: $(wc -l < "$WORK/before.txt") packages in official rootfs"
 
 # Record installed names so feed packages already in the official
-# rootfs are skipped. Official versions are not in the ImmortalWrt
-# index; `apk add` without --upgrade leaves the base in place, and
-# the audit below still rejects any replacement.
+# rootfs are skipped. `apk add` without --upgrade leaves the base in
+# place, and the audit below still rejects any replacement.
 INSTALLED_NAMES="$WORK/installed-names.txt"
 INSTALLED_DB="$ROOTFS/lib/apk/db/installed"
 [ -f "$INSTALLED_DB" ] || { echo "ERROR: no $INSTALLED_DB" >&2; exit 1; }
@@ -75,26 +81,30 @@ if [ -f "$ROOTFS/etc/openwrt_release" ]; then
         OPENWRT_SERIES="${BASH_REMATCH[1]}"
     fi
 fi
-# ImmortalWrt packages-<series> only. No OpenWrt feed: a newer libubox /
-# ucode / ca-bundle there would fight the official base.
+# Official OpenWrt packages-<series> only. The rockchip/armv8 target
+# feed is never used here: those kmods are built for kernel 6.12.
+# `apk add` without --upgrade keeps the FriendlyWrt base in place.
 cat <<EOF > "$WORK/repositories"
-https://downloads.immortalwrt.org/releases/packages-${OPENWRT_SERIES}/aarch64_generic/base/packages.adb
-https://downloads.immortalwrt.org/releases/packages-${OPENWRT_SERIES}/aarch64_generic/luci/packages.adb
-https://downloads.immortalwrt.org/releases/packages-${OPENWRT_SERIES}/aarch64_generic/packages/packages.adb
-https://downloads.immortalwrt.org/releases/packages-${OPENWRT_SERIES}/aarch64_generic/routing/packages.adb
-https://downloads.immortalwrt.org/releases/packages-${OPENWRT_SERIES}/aarch64_generic/telephony/packages.adb
+https://downloads.openwrt.org/releases/packages-${OPENWRT_SERIES}/aarch64_generic/base/packages.adb
+https://downloads.openwrt.org/releases/packages-${OPENWRT_SERIES}/aarch64_generic/luci/packages.adb
+https://downloads.openwrt.org/releases/packages-${OPENWRT_SERIES}/aarch64_generic/packages/packages.adb
+https://downloads.openwrt.org/releases/packages-${OPENWRT_SERIES}/aarch64_generic/routing/packages.adb
+https://downloads.openwrt.org/releases/packages-${OPENWRT_SERIES}/aarch64_generic/telephony/packages.adb
 EOF
-echo "r3swrt: no local package indexes (official rootfs, series=$OPENWRT_SERIES)"
+if grep -qi 'immortalwrt' "$WORK/repositories"; then
+    echo "ERROR: ImmortalWrt leaked into official inject repositories" >&2
+    exit 1
+fi
+echo "r3swrt: official OpenWrt packages-${OPENWRT_SERIES} feeds (aarch64_generic)"
 
 # Tier 1 + tier 2. Names already in the official rootfs are skipped;
 # asking the feed for them as well can conflict with the installed
 # version (ca-bundle, firewall i18n, ...). luci-i18n-adguardhome-zh-cn
-# is not published on this ImmortalWrt feed, so it is not requested.
+# is not published on the official OpenWrt feed, so it is not requested.
+# OpenClash, rtp2httpd and vlmcsd are staged as local APKs below.
 FEED_PACKAGES="
-luci-app-openclash ruby ruby-yaml
+ruby ruby-yaml
 adguardhome luci-app-adguardhome
-luci-app-rtp2httpd luci-i18n-rtp2httpd-zh-cn
-luci-app-vlmcsd luci-i18n-vlmcsd-zh-cn
 wireguard-tools luci-proto-wireguard
 luci-app-ttyd luci-i18n-ttyd-zh-cn
 luci-i18n-firewall-zh-cn luci-i18n-package-manager-zh-cn
@@ -259,6 +269,107 @@ echo "r3swrt: Aurora resolved $AURORA_RESOLVED_TAG ($fname)"
 download_and_verify "$url" "$WORK/pkgs/$fname" "$sha"
 LOCAL_FILES+=("$WORK/pkgs/$fname")
 echo "r3swrt: verified $fname"
+
+# 4. Latest stable OpenClash APK (vernesong/OpenClash). Not published
+# on official OpenWrt feeds.
+if grep -qx "luci-app-openclash" "$INSTALLED_NAMES"; then
+    echo "r3swrt: keep installed luci-app-openclash"
+else
+    OPENCLASH_TAG="${OPENCLASH_TAG:-}"
+    resolve_gh_release "vernesong/OpenClash" "$OPENCLASH_TAG" 0 "$WORK/openclash.resolved" \
+        '^luci-app-openclash-.*\.apk$'
+    mapfile -t openclash_res < "$WORK/openclash.resolved"
+    OPENCLASH_RESOLVED_TAG="${openclash_res[0]}"
+    IFS=$'\t' read -r fname sha url <<< "${openclash_res[1]}"
+    echo "r3swrt: OpenClash resolved $OPENCLASH_RESOLVED_TAG ($fname)"
+    download_and_verify "$url" "$WORK/pkgs/$fname" "$sha"
+    LOCAL_FILES+=("$WORK/pkgs/$fname")
+    echo "r3swrt: verified $fname"
+fi
+
+# 5. Latest stable rtp2httpd APKs (stackia/rtp2httpd). Not published
+# on official OpenWrt feeds. Need the aarch64_generic daemon plus LuCI.
+if grep -qx "luci-app-rtp2httpd" "$INSTALLED_NAMES" \
+    && grep -qx "rtp2httpd" "$INSTALLED_NAMES"; then
+    echo "r3swrt: keep installed rtp2httpd / luci-app-rtp2httpd"
+else
+    RTP2HTTPD_TAG="${RTP2HTTPD_TAG:-}"
+    resolve_gh_release "stackia/rtp2httpd" "$RTP2HTTPD_TAG" 0 "$WORK/rtp2httpd.resolved" \
+        '^rtp2httpd-.*_aarch64_generic\.apk$' \
+        '^luci-app-rtp2httpd-.*\.apk$' \
+        '^luci-i18n-rtp2httpd-zh-cn-.*\.apk$'
+    mapfile -t rtp_res < "$WORK/rtp2httpd.resolved"
+    RTP2HTTPD_RESOLVED_TAG="${rtp_res[0]}"
+    echo "r3swrt: rtp2httpd resolved $RTP2HTTPD_RESOLVED_TAG"
+    for line in "${rtp_res[@]:1}"; do
+        IFS=$'\t' read -r fname sha url <<< "$line"
+        download_and_verify "$url" "$WORK/pkgs/$fname" "$sha"
+        LOCAL_FILES+=("$WORK/pkgs/$fname")
+        echo "r3swrt: verified $fname"
+    done
+fi
+
+# 6. vlmcsd is absent from official OpenWrt 25.12 feeds. Fetch only
+# these three APKs from ImmortalWrt packages-<series>, verified by
+# that feed's sha256sums. Do not add ImmortalWrt to repositories.
+if grep -qx "luci-app-vlmcsd" "$INSTALLED_NAMES" \
+    && grep -qx "vlmcsd" "$INSTALLED_NAMES"; then
+    echo "r3swrt: keep installed vlmcsd / luci-app-vlmcsd"
+else
+    IMMORTAL_BASE="https://downloads.immortalwrt.org/releases/packages-${OPENWRT_SERIES}/aarch64_generic"
+    curl -fsSL --retry 5 --retry-delay 3 -o "$WORK/immortal-sha256sums" \
+        "$IMMORTAL_BASE/sha256sums"
+    [ -s "$WORK/immortal-sha256sums" ] || {
+        echo "ERROR: empty ImmortalWrt sha256sums for vlmcsd fetch" >&2
+        exit 1
+    }
+    python3 - "$WORK/immortal-sha256sums" "$WORK/vlmcsd.resolved" << 'PY'
+import re
+import sys
+from pathlib import Path
+
+sums_path, dest = Path(sys.argv[1]), Path(sys.argv[2])
+wanted = (
+    ("packages", "vlmcsd", re.compile(r"^vlmcsd-[0-9].*\.apk$")),
+    ("luci", "luci-app-vlmcsd", re.compile(r"^luci-app-vlmcsd-.*\.apk$")),
+    ("luci", "luci-i18n-vlmcsd-zh-cn", re.compile(r"^luci-i18n-vlmcsd-zh-cn-.*\.apk$")),
+)
+found = {name: [] for _, name, _ in wanted}
+for raw in sums_path.read_text().splitlines():
+    if "*" not in raw:
+        continue
+    digest, rel = raw.split("*", 1)
+    digest = digest.strip().lower()
+    rel = rel.strip()
+    if "/" not in rel or not rel.endswith(".apk"):
+        continue
+    feed, fname = rel.split("/", 1)
+    for want_feed, name, pattern in wanted:
+        if feed == want_feed and pattern.fullmatch(fname):
+            found[name].append((digest, rel, fname))
+lines = []
+for _, name, _ in wanted:
+    hits = found[name]
+    if len(hits) != 1:
+        raise SystemExit(
+            f"ERROR: expected exactly 1 ImmortalWrt apk for {name}, found {len(hits)}: "
+            + ", ".join(item[2] for item in hits)
+        )
+    digest, rel, fname = hits[0]
+    if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+        raise SystemExit(f"ERROR: bad sha256 for {rel}")
+    lines.append(f"{fname}\t{digest}\t{rel}")
+dest.write_text("\n".join(lines) + "\n")
+PY
+    echo "r3swrt: vlmcsd APKs resolved from ImmortalWrt packages-${OPENWRT_SERIES} (single-package fetch only)"
+    while IFS=$'\t' read -r fname sha rel; do
+        [ -n "$fname" ] || continue
+        download_and_verify "$IMMORTAL_BASE/$rel" "$WORK/pkgs/$fname" "$sha"
+        LOCAL_FILES+=("$WORK/pkgs/$fname")
+        echo "r3swrt: verified $fname"
+    done < "$WORK/vlmcsd.resolved"
+fi
+
 if [ -n "${R3SWRT_EXTRA_APKS:-}" ]; then
     for extra in $R3SWRT_EXTRA_APKS; do
         [ -f "$extra" ] || { echo "ERROR: extra apk missing: $extra" >&2; exit 1; }
@@ -269,7 +380,7 @@ fi
 
 # --- install ---------------------------------------------------------------
 # --allow-untrusted: feed indexes are signed but we do not ship the
-# ImmortalWrt/OpenWrt keys in the build job; integrity for pinned files
+# OpenWrt keys in the build job; integrity for GitHub/vlmcsd files
 # is via sha256 above, feed packages via TLS. --no-scripts: postinst
 # scripts must not run on the build host; we run the new ones below
 # with IPKG_INSTROOT set, exactly like ImageBuilder's prepare_rootfs.
