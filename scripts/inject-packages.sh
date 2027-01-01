@@ -90,6 +90,19 @@ if [ ! -f friendlywrt/files/etc/openclash/core/clash_meta ]; then
     echo "r3swrt: OpenClash smart core + Geo data preinstalled"
 fi
 
+# Default LAN address 192.168.2.254, same as AutoBuildImmortalWrt
+# friendly branch (its 99-custom.sh default). FriendlyWrt stock is
+# 192.168.2.1; only the address changes, network layout stays official.
+mkdir -p friendlywrt/files/etc/uci-defaults
+cat > friendlywrt/files/etc/uci-defaults/99-r3swrt-lan-ip <<'EOF'
+#!/bin/sh
+uci set network.lan.ipaddr='192.168.2.254'
+uci commit network
+exit 0
+EOF
+chmod 755 friendlywrt/files/etc/uci-defaults/99-r3swrt-lan-ip
+echo "r3swrt: default LAN IP 192.168.2.254 (friendly branch)"
+
 # --- package selection ------------------------------------------------------
 # $R3SWRT_ROOT is the r3swrt repository checkout (set by the workflow).
 cp "$R3SWRT_ROOT/configs/07-r3swrt" configs/rockchip/07-r3swrt
