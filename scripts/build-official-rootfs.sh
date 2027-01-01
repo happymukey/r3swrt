@@ -11,8 +11,12 @@ fi
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="${R3SWRT_WORK:-$REPO/.official-work}"
 ART="$REPO/artifact"
-OFFICIAL_URL="https://github.com/friendlyarm/Actions-FriendlyWrt/releases/download/FriendlyWrt-2026-10-13/images-R3S-Series-FriendlyWrt-25.12.tgz"
-OFFICIAL_SHA256="1c4b9b31fbef500765687a33115e2fd5df6e53a1cfbefce965e9534f3e9f5a96"
+OFFICIAL_ASSET="images-R3S-Series-FriendlyWrt-25.12.tgz"
+OFFICIAL_RELEASES_API="https://api.github.com/repos/friendlyarm/Actions-FriendlyWrt/releases?per_page=20"
+# OFFICIAL_URL may be set by the caller to pin a specific package.
+OFFICIAL_URL="${OFFICIAL_URL:-}"
+OFFICIAL_SHA256=""
+OFFICIAL_BASE_TAG=""
 APK_STATIC_URL="https://dl-cdn.alpinelinux.org/alpine/edge/main/x86_64/apk-tools-static-3.0.15-r1.apk"
 APK_STATIC_SHA256="36928484b59f36b321ab5bddc7332f6351c72fab841b53e777e52f9fa1e8a680"
 # Root filesystem is the writable overlay. Official size is 1280 MiB;
@@ -23,9 +27,143 @@ rm -rf "$WORK"
 mkdir -p "$WORK" "$ART"
 cd "$WORK"
 
+github_api_get() {
+    local url="$1" dest="$2"
+    local -a hdr=(
+        -H "Accept: application/vnd.github+json"
+        -H "X-GitHub-Api-Version: 2022-11-28"
+        -H "User-Agent: r3swrt-official-rootfs"
+    )
+    if [ -n "${GITHUB_TOKEN:-}" ]; then
+        hdr+=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+    fi
+    curl -fsSL --retry 5 --retry-delay 2 "${hdr[@]}" -o "$dest" "$url"
+}
+
+echo "r3swrt: resolve latest FriendlyWrt 25.12 R3S release"
+if github_api_get "$OFFICIAL_RELEASES_API" "$WORK/friendlywrt-releases.json"; then
+    :
+elif [ -z "$OFFICIAL_URL" ]; then
+    echo "ERROR: failed to query $OFFICIAL_RELEASES_API" >&2
+    exit 1
+else
+    echo "r3swrt: GitHub Releases API unavailable; using OFFICIAL_URL override"
+    rm -f "$WORK/friendlywrt-releases.json"
+fi
+
+mapfile -t official_resolved < <(
+    python3 - "$OFFICIAL_ASSET" "$WORK/friendlywrt-releases.json" "$OFFICIAL_URL" << 'PY'
+import json
+import sys
+from pathlib import Path
+from urllib.parse import urlparse
+
+asset_name, releases_path, override_url = sys.argv[1], Path(sys.argv[2]), sys.argv[3]
+
+def sha_from_digest(digest):
+    if isinstance(digest, str) and digest.startswith("sha256:"):
+        value = digest.split(":", 1)[1].strip().lower()
+        if len(value) == 64 and all(c in "0123456789abcdef" for c in value):
+            return value
+    return ""
+
+def tag_from_url(url):
+    parts = urlparse(url).path.strip("/").split("/")
+    if "download" in parts:
+        idx = parts.index("download")
+        if idx + 1 < len(parts) and parts[idx + 1]:
+            return parts[idx + 1]
+    return "custom"
+
+releases = []
+if releases_path.is_file() and releases_path.stat().st_size:
+    try:
+        data = json.loads(releases_path.read_text())
+    except json.JSONDecodeError as exc:
+        if not override_url:
+            raise SystemExit(f"GitHub Releases API returned invalid JSON: {exc}") from exc
+        data = None
+    if isinstance(data, list):
+        releases = data
+    elif not override_url:
+        raise SystemExit("GitHub Releases API did not return a release list")
+
+def newest_asset():
+    ranked = []
+    for rel in releases:
+        if rel.get("draft"):
+            continue
+        stamp = rel.get("published_at") or rel.get("created_at") or ""
+        for asset in rel.get("assets") or []:
+            if asset.get("name") == asset_name and asset.get("browser_download_url"):
+                ranked.append((stamp, rel, asset))
+                break
+    if not ranked:
+        return None
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    return ranked[0][1], ranked[0][2]
+
+if override_url:
+    tag = tag_from_url(override_url)
+    sha = ""
+    matched = False
+    for rel in releases:
+        if rel.get("draft"):
+            continue
+        for asset in rel.get("assets") or []:
+            if asset.get("browser_download_url") == override_url:
+                tag = rel.get("tag_name") or tag
+                sha = sha_from_digest(asset.get("digest"))
+                matched = True
+                break
+        if matched:
+            break
+    print(tag)
+    print(override_url)
+    print(sha)
+    raise SystemExit(0)
+
+picked = newest_asset()
+if not picked:
+    raise SystemExit(f"no non-draft FriendlyWrt release contains {asset_name}")
+rel, asset = picked
+tag = rel.get("tag_name") or ""
+url = asset.get("browser_download_url") or ""
+if not tag or not url:
+    raise SystemExit("resolved FriendlyWrt release is missing tag_name or download URL")
+print(tag)
+print(url)
+print(sha_from_digest(asset.get("digest")))
+PY
+)
+
+if [ "${#official_resolved[@]}" -lt 2 ] || [ -z "${official_resolved[0]}" ] || [ -z "${official_resolved[1]}" ]; then
+    echo "ERROR: could not resolve the official FriendlyWrt R3S 25.12 image" >&2
+    exit 1
+fi
+OFFICIAL_BASE_TAG="${official_resolved[0]}"
+OFFICIAL_URL="${official_resolved[1]}"
+OFFICIAL_SHA256="${official_resolved[2]:-}"
+printf '%s\n' "$OFFICIAL_BASE_TAG" > "$WORK/official-base-tag.txt"
+if [ -n "${GITHUB_ENV:-}" ]; then
+    echo "OFFICIAL_BASE_TAG=$OFFICIAL_BASE_TAG" >> "$GITHUB_ENV"
+fi
+echo "r3swrt: official base $OFFICIAL_BASE_TAG"
+echo "r3swrt: official url $OFFICIAL_URL"
+
 echo "r3swrt: download official R3S 25.12 image package"
 curl -fL --retry 5 --retry-delay 2 -o images.tgz "$OFFICIAL_URL"
-echo "$OFFICIAL_SHA256  images.tgz" | sha256sum -c -
+if [ ! -s images.tgz ]; then
+    echo "ERROR: downloaded images.tgz is empty" >&2
+    exit 1
+fi
+if [ -n "$OFFICIAL_SHA256" ]; then
+    echo "$OFFICIAL_SHA256  images.tgz" | sha256sum -c -
+else
+    gzip -t images.tgz
+    tar -tzf images.tgz >/dev/null
+    echo "r3swrt: images.tgz is a valid gzip tarball"
+fi
 
 tar --no-same-owner -xzf images.tgz
 IMGDIR="$WORK/friendlywrt25-rk3566"
