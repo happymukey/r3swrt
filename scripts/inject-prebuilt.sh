@@ -45,13 +45,18 @@ echo "r3swrt: $(wc -l < "$WORK/before.txt") packages in compiled rootfs"
 # Pin EVERY compiled package (name=version). apk would otherwise upgrade
 # FriendlyWrt libs to whatever is newer on the ImmortalWrt feed. New
 # packages may be added; nothing already in the official rootfs may move.
-# Same constraint ImageBuilder uses, applied to the whole world.
+# The compiled packages.adb indexes (shipped next to the rootfs) satisfy
+# those exact versions. The ImmortalWrt feed is only for packages that
+# were not compiled.
 PINS=()
+INSTALLED_NAMES="$WORK/installed-names.txt"
 INSTALLED_DB="$ROOTFS/lib/apk/db/installed"
 [ -f "$INSTALLED_DB" ] || { echo "ERROR: no $INSTALLED_DB" >&2; exit 1; }
+: > "$INSTALLED_NAMES"
 while IFS=$'\t' read -r name ver; do
     [ -n "$name" ] && [ -n "$ver" ] || continue
     PINS+=("${name}=${ver}")
+    echo "$name" >> "$INSTALLED_NAMES"
 done < <(awk '
     /^P:/ { p=$0; sub(/^P:[[:space:]]*/, "", p); next }
     /^V:/ && p != "" { v=$0; sub(/^V:[[:space:]]*/, "", v); print p "\t" v; p="" }
@@ -60,21 +65,33 @@ echo "r3swrt: pinning ${#PINS[@]} compiled packages (base will not be upgraded)"
 [ "${#PINS[@]}" -gt 0 ] || { echo "ERROR: installed db had no packages to pin" >&2; exit 1; }
 
 # --- repositories ----------------------------------------------------------
-# ImmortalWrt 25.12 only. Do not add the OpenWrt feed: a newer libubox /
-# ucode / ca-bundle there would fight the pinned FriendlyWrt base.
-# openvpn-easy-rsa is already in this packages feed (arch all).
-cat > "$WORK/repositories" <<'EOF'
+# Local indexes first: they contain the official FriendlyWrt build.
+# ImmortalWrt 25.12 after that, and no OpenWrt feed (a newer libubox /
+# ucode / ca-bundle there would fight the pinned base).
+# root-rockchip -> target-* -> build_dir -> friendlywrt
+FW_ROOT="$(cd "$ROOTFS/../../.." && pwd)"
+mapfile -t LOCAL_INDEXES < <(find "$FW_ROOT/bin" -name packages.adb | sort)
+[ "${#LOCAL_INDEXES[@]}" -gt 0 ] || { echo "ERROR: no compiled packages.adb under $FW_ROOT/bin" >&2; exit 1; }
+{
+    printf '%s\n' "${LOCAL_INDEXES[@]}"
+    cat <<'EOF'
 https://downloads.immortalwrt.org/releases/packages-25.12/aarch64_generic/base/packages.adb
 https://downloads.immortalwrt.org/releases/packages-25.12/aarch64_generic/luci/packages.adb
 https://downloads.immortalwrt.org/releases/packages-25.12/aarch64_generic/packages/packages.adb
 https://downloads.immortalwrt.org/releases/packages-25.12/aarch64_generic/routing/packages.adb
 https://downloads.immortalwrt.org/releases/packages-25.12/aarch64_generic/telephony/packages.adb
 EOF
+} > "$WORK/repositories"
+echo "r3swrt: local package indexes:"
+printf '  %s\n' "${LOCAL_INDEXES[@]}"
 
-# Tier 1 + tier 2 package names (dependencies resolve automatically).
+# Tier 1 + tier 2. Names already in the official rootfs are left pinned;
+# asking the feed for them as well conflicts with the pin (ca-bundle,
+# firewall i18n, ...). luci-i18n-adguardhome-zh-cn is not published on
+# this ImmortalWrt feed, so it is not requested.
 FEED_PACKAGES="
 luci-app-openclash ruby ruby-yaml
-adguardhome luci-app-adguardhome luci-i18n-adguardhome-zh-cn
+adguardhome luci-app-adguardhome
 luci-theme-argon
 luci-app-rtp2httpd luci-i18n-rtp2httpd-zh-cn
 luci-app-vlmcsd luci-i18n-vlmcsd-zh-cn
@@ -85,6 +102,14 @@ luci-i18n-firewall-zh-cn luci-i18n-package-manager-zh-cn
 openssh-sftp-server ca-bundle
 git git-http vim-full iperf3 coremark qrencode
 "
+REQUESTED=()
+for pkg in $FEED_PACKAGES; do
+    if grep -qx "$pkg" "$INSTALLED_NAMES"; then
+        echo "r3swrt: keep compiled $pkg"
+    else
+        REQUESTED+=("$pkg")
+    fi
+done
 
 # Pinned local packages: filename sha256 url
 PINNED="
@@ -115,7 +140,7 @@ done <<< "$PINNED"
 # with IPKG_INSTROOT set, exactly like ImageBuilder's prepare_rootfs.
 apk_root --repositories-file "$WORK/repositories" \
     add --arch aarch64_generic --allow-untrusted --no-scripts \
-    $FEED_PACKAGES "${LOCAL_FILES[@]}" "${PINS[@]}"
+    ${REQUESTED[@]+"${REQUESTED[@]}"} "${LOCAL_FILES[@]}" "${PINS[@]}"
 
 # --- postinst for newly added packages only --------------------------------
 if [ -f "$ROOTFS/lib/apk/db/scripts.tar" ]; then

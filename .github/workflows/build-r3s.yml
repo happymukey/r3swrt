@@ -168,8 +168,13 @@ jobs:
         cd project
         source .current_config.mk
         rootfs_filename="rootfs-r3swrt-25.12.tgz"
-        tar czf ../artifact/${rootfs_filename} ${FRIENDLYWRT_SRC}/${FRIENDLYWRT_ROOTFS} \
-              ${FRIENDLYWRT_SRC}/${FRIENDLYWRT_PACKAGE_DIR}
+        # bin/packages holds the official feed indexes. Injection pins
+        # every compiled package against these, so they must travel with
+        # the rootfs. targets/.../packages alone is only the kmods.
+        tar czf ../artifact/${rootfs_filename} \
+              ${FRIENDLYWRT_SRC}/${FRIENDLYWRT_ROOTFS} \
+              ${FRIENDLYWRT_SRC}/${FRIENDLYWRT_PACKAGE_DIR} \
+              ${FRIENDLYWRT_SRC}/bin/packages
         echo "rootfs_filename=$rootfs_filename" >> $GITHUB_OUTPUT
 
     # FriendlyWrt 25.12 rootfs is apk. Never fall through to opkg: if both
