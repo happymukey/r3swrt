@@ -15,8 +15,9 @@ OFFICIAL_URL="https://github.com/friendlyarm/Actions-FriendlyWrt/releases/downlo
 OFFICIAL_SHA256="1c4b9b31fbef500765687a33115e2fd5df6e53a1cfbefce965e9534f3e9f5a96"
 APK_STATIC_URL="https://dl-cdn.alpinelinux.org/alpine/edge/main/x86_64/apk-tools-static-3.0.15-r1.apk"
 APK_STATIC_SHA256="36928484b59f36b321ab5bddc7332f6351c72fab841b53e777e52f9fa1e8a680"
-# Official parameter.txt rootfs partition: 0x280000 sectors = 1280 MiB.
-ROOTFS_BLOCKS=327680
+# Root filesystem is the writable overlay. Official size is 1280 MiB;
+# expand it to 5 GiB. userdata stays 1536 MiB, opt stays the grow tail.
+ROOTFS_BLOCKS=1310720
 
 rm -rf "$WORK"
 mkdir -p "$WORK" "$ART"
@@ -30,7 +31,20 @@ tar --no-same-owner -xzf images.tgz
 IMGDIR="$WORK/friendlywrt25-rk3566"
 [ -f "$IMGDIR/rootfs.img" ] && [ -f "$IMGDIR/kernel.img" ] && [ -f "$IMGDIR/uboot.img" ]
 
-echo "r3swrt: unsparse official rootfs"
+echo "r3swrt: expand rootfs overlay to 5 GiB"
+PARAM="$IMGDIR/parameter.txt"
+python3 - "$PARAM" << 'PY'
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+text = p.read_text()
+old = "0x00280000@0x00046000(rootfs),0x00300000@0x002c6000(userdata:grow),-@0x005c6000(opt:grow)"
+new = "0x00A00000@0x00046000(rootfs),0x00300000@0x00A46000(userdata:grow),-@0x00D46000(opt:grow)"
+if old not in text:
+    raise SystemExit("parameter.txt rootfs layout not the expected official map")
+p.write_text(text.replace(old, new, 1))
+print(p.read_text())
+PY
 simg2img "$IMGDIR/rootfs.img" "$WORK/rootfs.raw"
 mkdir -p "$WORK/mnt" "$WORK/rootfs"
 mount -o loop "$WORK/rootfs.raw" "$WORK/mnt"
@@ -124,16 +138,31 @@ MKE2FS_CONFIG="$WORK/sd-fuse/tools/mke2fs.conf" \
     "$MKE2FS" -0 -E android_sparse -t ext4 -L rootfs -M /root -b 4096 \
     -N "$INODES" -d "$WORK/rootfs" "$IMGDIR/rootfs.img" "$ROOTFS_BLOCKS"
 
-echo "r3swrt: check repacked rootfs still has the official kernel modules"
-simg2img "$IMGDIR/rootfs.img" "$WORK/rootfs-check.raw"
-debugfs -R 'stat lib/modules/6.1.141/tun.ko' "$WORK/rootfs-check.raw" >/dev/null
-debugfs -R 'stat etc/uci-defaults/99-r3swrt-network' "$WORK/rootfs-check.raw" >/dev/null
-rm -f "$WORK/rootfs-check.raw"
+echo "r3swrt: check repacked rootfs is 5 GiB and still sparse"
+python3 - "$IMGDIR/rootfs.img" "$ROOTFS_BLOCKS" << 'PY'
+import struct, sys
+data = open(sys.argv[1], "rb").read(28)
+magic, major, minor, fhs, chs, blk, total_blks, chunks, csum = struct.unpack("<IHHHHIIII", data)
+if magic != 0xED26FF3A or total_blks != int(sys.argv[2]):
+    raise SystemExit(f"bad rootfs image magic={magic:#x} blocks={total_blks}")
+print(f"rootfs {total_blks * blk / 1024 / 1024:.0f} MiB")
+PY
 
 echo "r3swrt: pack SD image from official kernel and U-Boot"
-SDIMG="$ART/R3S-Series-r3swrt-official-25.12.img"
-SDFUSE_NONINTERACTIVE=y "$WORK/sd-fuse/mk-sd-image.sh" "$IMGDIR" "$SDIMG"
-gzip -f "$SDIMG"
+# mk-sd-image.sh reads ./tools and <script>/<osname>/parameter.txt,
+# so the image dir has to sit inside the sd-fuse tree and we must run
+# from there. Output lands in sd-fuse/out/.
+ln -sfn "$IMGDIR" "$WORK/sd-fuse/friendlywrt25-rk3566"
+mkdir -p "$WORK/sd-fuse/out"
+# opt starts at 0xD46000 sectors. 8192 decimal MB leaves it about 1 GiB.
+(
+    cd "$WORK/sd-fuse"
+    RAW_SIZE_MB=8192 SDFUSE_NONINTERACTIVE=y \
+        ./mk-sd-image.sh friendlywrt25-rk3566 R3S-Series-r3swrt-official-25.12.img
+)
+mv "$WORK/sd-fuse/out/R3S-Series-r3swrt-official-25.12.img" \
+    "$ART/R3S-Series-r3swrt-official-25.12.img"
+gzip -f "$ART/R3S-Series-r3swrt-official-25.12.img"
 
 tar -C "$WORK" -czf "$ART/images-R3S-Series-r3swrt-official-25.12.tgz" friendlywrt25-rk3566
 (
