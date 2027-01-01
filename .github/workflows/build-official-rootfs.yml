@@ -35,6 +35,7 @@ jobs:
         tag="${OFFICIAL_BASE_TAG:-}"
         asset="${OFFICIAL_ASSET_NAME:-}"
         kver="${OFFICIAL_KERNEL_VER:-}"
+        userdata_gib="${USERDATA_GIB:-}"
         if [ -z "$tag" ] && [ -f .official-work/official-base-tag.txt ]; then
           tag="$(cat .official-work/official-base-tag.txt)"
         fi
@@ -44,6 +45,10 @@ jobs:
         if [ -z "$kver" ] && [ -f .official-work/official-kernel-ver.txt ]; then
           kver="$(cat .official-work/official-kernel-ver.txt)"
         fi
+        if [ -z "$userdata_gib" ] && [ -f .official-work/userdata-gib.txt ]; then
+          userdata_gib="$(cat .official-work/userdata-gib.txt)"
+        fi
+        userdata_gib="${userdata_gib:-5}"
         if [ -z "$tag" ] || [ -z "$asset" ]; then
           echo "ERROR: official FriendlyWrt base tag or asset name was not resolved" >&2
           exit 1
@@ -51,9 +56,11 @@ jobs:
         echo "OFFICIAL_BASE_TAG=$tag" >> "$GITHUB_ENV"
         echo "OFFICIAL_ASSET_NAME=$asset" >> "$GITHUB_ENV"
         echo "OFFICIAL_KERNEL_VER=${kver:-unknown}" >> "$GITHUB_ENV"
+        echo "USERDATA_GIB=$userdata_gib" >> "$GITHUB_ENV"
         echo "Official FriendlyWrt base: $tag"
         echo "Official FriendlyWrt asset: $asset"
         echo "Official FriendlyWrt kernel: ${kver:-unknown}"
+        echo "userdata overlay: ${userdata_gib} GiB"
 
     - name: Publish image
       uses: softprops/action-gh-release@v2
@@ -64,8 +71,8 @@ jobs:
         body: |
           Built from FriendlyElec ${{ env.OFFICIAL_ASSET_NAME }}
           (${{ env.OFFICIAL_BASE_TAG }}). Kernel ${{ env.OFFICIAL_KERNEL_VER }} and U-Boot are untouched.
-          Layout: official rootfs, 5 GiB userdata (/overlay), opt:grow.
-          Removed 10 unused official services, non-zh-cn LuCI packs, unused Wi-Fi/PPP/3G/QMI/Mesh/SQM/owut/strace/extra themes (kept 统计/collectd). WireGuard moved to Services.
+          Layout: 1280 MiB rootfs, ${{ env.USERDATA_GIB }} GiB userdata (/overlay), opt:grow.
+          Removed 10 unused official services, non-zh-cn LuCI packs, unused Wi-Fi/PPP/3G/QMI/Mesh/SQM/owut/strace/extra themes (kept 统计/collectd). luci-proto-ppp stays installed for luci-light; PPP LuCI protocol files are removed. Kept ip-full/tc-tiny/iptables-nft/xtables-nft. WireGuard moved to Services.
           OpenWrt 25.12.7 security patches: uhttpd, uhttpd-mod-ubus,
           dnsmasq-full, odhcpd-ipv6only.
           Core vendor packages pinned in /etc/apk/world; upstream target feed disabled.
