@@ -30,7 +30,7 @@ GitHub Actions 工作流 **Build r3swrt from official rootfs**
    （例如 minidlna 的媒体库、samba 的 avahi/dbus）。
    ttyd、Argon、eMMC、防火墙、Docker 相关包以及后续注入的
    OpenClash / Lucky / AdGuard Home 等不会被匹配。
-4. 写入首次启动网络默认值：WAN `eth1`，LAN `eth0`，LAN 地址 **`192.168.2.254`**
+4. 写入首次启动网络默认值：WAN `eth0`，LAN `eth1`，LAN 地址 **`192.168.2.254`**
 5. 预置 OpenClash Mihomo Smart 核心和 GeoIP / GeoSite
 6. `scripts/inject-prebuilt.sh` 从 ImmortalWrt `packages-25.12`
    （`aarch64_generic`）和锁定版本的 Lucky / Aurora apk 注入用户态。
