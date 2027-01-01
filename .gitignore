@@ -1,5 +1,6 @@
 artifact/
 project/
+.official-work/
 *.img
 *.img.gz
 *.tgz
