@@ -1,18 +1,16 @@
 #!/bin/bash
 # r3swrt prebuilt package injection (layered scheme, approved 2026-12-31).
 #
-# Runs in the build_img job after the compiled rootfs is unpacked and
-# before ./build.sh sd-img copies it into the image. Tier 1 (extra
-# LuCI/Go packages) and tier 2 (non-essential default userspace) are
-# installed from prebuilt .apk feeds instead of being compiled:
+# Injects userspace packages into an unpacked official FriendlyWrt
+# rootfs. Tier 1 (extra LuCI/Go packages) and tier 2 (non-essential
+# default userspace) are installed from prebuilt .apk feeds:
 #   - ImmortalWrt packages-25.12 feed only (openclash, adguardhome,
-#     rtp2httpd, vlmcsd, argon, openvpn, easy-rsa, ruby, ...)
+#     rtp2httpd, vlmcsd, argon, ruby, ...)
 #   - pinned local .apk files for lucky + aurora (not in that feed),
 #     version-locked to a wukongdaily/apk commit with sha256 checks,
 #     the same source the AutoBuildImmortalWrt friendly branch uses.
-# Tier 3 (base system) and tier 4 (kmods/kernel/U-Boot) are compiled
-# with the FriendlyArm base and are never pulled: upstream feeds are
-# built for kernel 6.12, this firmware runs the vendor 6.1 kernel.
+# Kernel, U-Boot, rkbin and kmods stay on the vendor 6.1 image and
+# are never pulled from upstream feeds (those are built for kernel 6.12).
 #
 # Usage: inject-prebuilt.sh <rootfs-dir> <host-apk-binary>
 set -euo pipefail
@@ -136,7 +134,6 @@ luci-theme-argon
 luci-app-rtp2httpd luci-i18n-rtp2httpd-zh-cn
 luci-app-vlmcsd luci-i18n-vlmcsd-zh-cn
 wireguard-tools luci-proto-wireguard
-openvpn-openssl openvpn-easy-rsa luci-app-openvpn-server luci-i18n-openvpn-server-zh-cn
 luci-app-ttyd luci-i18n-ttyd-zh-cn
 luci-i18n-firewall-zh-cn luci-i18n-package-manager-zh-cn
 openssh-sftp-server ca-bundle
@@ -144,12 +141,6 @@ git git-http vim-full iperf3 coremark qrencode
 "
 REQUESTED=()
 for pkg in $FEED_PACKAGES; do
-    if [ "${R3SWRT_OFFICIAL:-}" = 1 ] && [[ "$pkg" == *openvpn* ]]; then
-        # ImmortalWrt openvpn 2.7 depends on kmod-ovpn-backports. The
-        # official 6.1 kernel has tun.ko and wireguard.ko, not ovpn.ko.
-        echo "r3swrt: skip $pkg (official kernel has no ovpn module)"
-        continue
-    fi
     if grep -qx "$pkg" "$INSTALLED_NAMES"; then
         echo "r3swrt: keep compiled $pkg"
     else

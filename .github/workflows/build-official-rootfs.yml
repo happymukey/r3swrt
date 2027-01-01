@@ -37,8 +37,7 @@ jobs:
         body: |
           Built from FriendlyElec images-R3S-Series-FriendlyWrt-25.12
           (FriendlyWrt-2026-10-13). Kernel and U-Boot are untouched.
-          LAN is 192.168.2.254. OpenVPN is not included: the official
-          6.1 kernel has no ovpn module.
+          LAN is 192.168.2.254.
         files: artifact/*
         prerelease: true
       env:

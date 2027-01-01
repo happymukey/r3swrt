@@ -6,18 +6,13 @@ NanoPi R3S（RK3566）专用固件：**友善官方 25.12 镜像为底 + 预编�
 
 ## 设计原则
 
-1. **硬件底层严格使用友善官方镜像，不改一处**
-   - 底包：FriendlyElec 发布的
-     [images-R3S-Series-FriendlyWrt-25.12](https://github.com/friendlyarm/Actions-FriendlyWrt/releases/download/FriendlyWrt-2026-10-13/images-R3S-Series-FriendlyWrt-25.12.tgz)
-     （`FriendlyWrt-2026-10-13`）
-   - 内核 / U-Boot / rkbin / DTB 原样保留
-   - 本仓库只做用户态：卸载不用的官方预装服务、注入预编译 apk、按 25.12.7
-     公告升级 uhttpd / dnsmasq / odhcpd、改 LAN 地址、把 WireGuard 菜单挪到「服务」
-2. **与 YAOF 的关系**：[QiuSimons/YAOF](https://github.com/QiuSimons/YAOF)
-   是基于 OpenWrt 官方 ImageBuilder 的组装方案，内核与设备树走上游，
-   与「严格友善官方硬件底层」冲突，所以本项目不采用它的构建方式，
-   只参考它的包选择思路（现代 LuCI、中文环境、按设备出固件）。
-   需要 YAOF 风格固件时请直接用 YAOF 的 R3S Release。
+**硬件底层严格使用友善官方镜像，不改一处**
+- 底包：FriendlyElec 发布的
+  [images-R3S-Series-FriendlyWrt-25.12](https://github.com/friendlyarm/Actions-FriendlyWrt/releases/download/FriendlyWrt-2026-10-13/images-R3S-Series-FriendlyWrt-25.12.tgz)
+  （`FriendlyWrt-2026-10-13`）
+- 内核 / U-Boot / rkbin / DTB 原样保留
+- 本仓库只做用户态：卸载不用的官方预装服务、注入预编译 apk、按 25.12.7
+  公告升级 uhttpd / dnsmasq / odhcpd、改 LAN 地址、把 WireGuard 菜单挪到「服务」
 
 ## 构建流程
 
@@ -40,7 +35,6 @@ GitHub Actions 工作流 **Build r3swrt from official rootfs**
 6. `scripts/inject-prebuilt.sh` 从 ImmortalWrt `packages-25.12`
    （`aarch64_generic`）和锁定版本的 Lucky / Aurora apk 注入用户态。
    官方 rootfs 路径下不做版本钉死，但注入后审计包清单：只许新增，不许替换底包。
-   官方 6.1 内核没有 `ovpn` 模块，因此跳过 OpenVPN。
 7. `scripts/upgrade-security-packages.sh` 按 OpenWrt 25.12.7
    （2026-12-21）公告升级已安装的用户态包：`uhttpd` /
    `uhttpd-mod-ubus` ≥ `2026.11.05~93b05e0b`，以及当前的
@@ -67,7 +61,6 @@ GitHub Actions 工作流 **Build r3swrt from official rootfs**
 
 软件源只用 ImmortalWrt `packages-25.12`，不叠加 OpenWrt 官方源。
 安全补丁步骤也从该源取 `uhttpd`、`dnsmasq`、`odhcpd` 的 25.12.7 修复版本。
-OpenVPN 不包含在本固件中。
 
 注意 DNS 链路：OpenClash 与 AdGuard Home 都想接管 53 端口。
 建议二选一作为 DNS 入口，例如 AdGuard Home 做上游过滤、
