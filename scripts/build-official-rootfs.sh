@@ -513,6 +513,10 @@ echo "r3swrt: upgrade userspace packages for OpenWrt 25.12.7 advisories"
 bash "$REPO/scripts/upgrade-security-packages.sh" \
     "$WORK/rootfs" "$WORK/rootfs/usr/bin/apk"
 
+echo "r3swrt: upgrade allowlisted safe userspace packages (TLS/CA/curl/OpenSSH/CLI)"
+bash "$REPO/scripts/upgrade-safe-userspace.sh" \
+    "$WORK/rootfs" "$WORK/rootfs/usr/bin/apk"
+
 echo "r3swrt: move WireGuard LuCI menu to Services"
 bash "$REPO/scripts/relocate-luci-wireguard.sh" "$WORK/rootfs"
 
