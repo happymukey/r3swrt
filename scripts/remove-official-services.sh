@@ -64,18 +64,20 @@ list_installed() {
 # Argon, WireGuard, firewall, eMMC helpers, or FriendlyElec base.
 is_keep_pkg() {
     case "$1" in
-        ttyd|luci-app-ttyd|luci-i18n-ttyd-*|\
-        luci-theme-argon|luci-theme-aurora|\
+        ttyd|luci-app-ttyd|luci-i18n-ttyd-zh-cn|\
+        luci-theme-argon|luci-theme-aurora|luci-theme-bootstrap|\
         luci-app-openclash|luci-app-adguardhome|adguardhome|\
-        luci-app-lucky|lucky|luci-i18n-lucky-*|\
-        luci-app-rtp2httpd|luci-i18n-rtp2httpd-*|rtp2httpd|\
-        luci-app-vlmcsd|luci-i18n-vlmcsd-*|vlmcsd|\
+        luci-app-lucky|lucky|luci-i18n-lucky-zh-cn|\
+        luci-app-rtp2httpd|luci-i18n-rtp2httpd-zh-cn|rtp2httpd|\
+        luci-app-vlmcsd|luci-i18n-vlmcsd-zh-cn|vlmcsd|\
         wireguard-tools|luci-proto-wireguard|kmod-wireguard|\
-        luci-app-firewall|luci-i18n-firewall-*|firewall4|\
-        luci-app-package-manager|luci-i18n-package-manager-*|\
-        luci-app-emmc-tools|luci-i18n-emmc-tools-*|\
-        luci-app-diskman|luci-i18n-diskman-*|\
-        docker|dockerd|luci-app-dockerman|luci-i18n-dockerman-*|\
+        luci-app-firewall|luci-i18n-firewall-zh-cn|firewall4|\
+        luci-app-package-manager|luci-i18n-package-manager-zh-cn|\
+        luci-app-emmc-tools|luci-i18n-emmc-tools-zh-cn|\
+        luci-app-diskman|luci-i18n-diskman-zh-cn|\
+        luci-app-statistics|luci-i18n-statistics-zh-cn|collectd|collectd-mod-*|\
+        r8169-firmware|luci-proto-ppp|\
+        docker|dockerd|luci-app-dockerman|luci-i18n-dockerman-zh-cn|\
         dnsmasq|dnsmasq-full|dropbear|luci|luci-ssl-openssl|block-mount)
             return 0
             ;;
@@ -132,6 +134,28 @@ is_target_pkg() {
             return 0
             ;;
         miniupnpd|miniupnpd-*|luci-app-upnp|luci-i18n-upnp|luci-i18n-upnp-*)
+            return 0
+            ;;
+        sqm-scripts|luci-app-sqm|luci-i18n-sqm|luci-i18n-sqm-*)
+            return 0
+            ;;
+        hostapd-openssl|hostapd-common|wpa-supplicant-openssl|\
+        iwlwifi-firmware-ax200|iwlwifi-firmware-ax210|\
+        rtl8822be-firmware|rtl8822ce-firmware)
+            return 0
+            ;;
+        ppp|ppp-mod-pppoe|ppp-mod-pppoa|ppp-mod-pppol2tp|\
+        ppp-mod-pptp|ppp-mod-passwordfd|ppp-mod-radius|\
+        luci-proto-3g|luci-proto-qmi|batctl-default)
+            return 0
+            ;;
+        owut|strace|luci-theme-material|luci-theme-openwrt-2020)
+            return 0
+            ;;
+        luci-i18n-*-zh-cn)
+            return 1
+            ;;
+        luci-i18n-*)
             return 0
             ;;
     esac
@@ -198,6 +222,12 @@ cleanup_leftovers() {
         www/luci-static/resources/view/hd_idle.js
         www/luci-static/resources/view/watchcat.js
         www/luci-static/resources/view/status/include/80_upnp.js
+        etc/config/sqm etc/init.d/sqm etc/hotplug.d/iface/11-sqm
+        usr/share/luci/menu.d/luci-app-sqm.json
+        usr/share/rpcd/acl.d/luci-app-sqm.json
+        www/luci-static/resources/view/sqm.js
+        usr/share/luci/menu.d/luci-proto-3g.json
+        usr/share/luci/menu.d/luci-proto-qmi.json
     )
     for rel in "${cleanup_paths[@]}"; do
         if [ -e "$ROOTFS/$rel" ] || [ -L "$ROOTFS/$rel" ]; then
@@ -271,31 +301,44 @@ def is_target(name):
         "samba4", "luci-app-samba4", "luci-app-ksmbd", "wsdd2",
         "smartdns", "luci-app-smartdns",
         "miniupnpd", "luci-app-upnp", "kmod-fs-ksmbd",
+        "sqm-scripts", "luci-app-sqm",
+        "hostapd-openssl", "hostapd-common", "wpa-supplicant-openssl",
+        "iwlwifi-firmware-ax200", "iwlwifi-firmware-ax210",
+        "rtl8822be-firmware", "rtl8822ce-firmware",
+        "ppp", "luci-proto-3g", "luci-proto-qmi", "batctl-default",
+        "owut", "strace", "luci-theme-material", "luci-theme-openwrt-2020",
     }
     if name in exact:
+        return True
+    if name.startswith("luci-i18n-") and not name.endswith("-zh-cn"):
         return True
     prefixes = (
         "aria2-", "ariang-", "webui-aria2-",
         "ddns-scripts-",
         "samba4-", "ksmbd",
         "miniupnpd-",
+        "ppp-mod-",
         "luci-i18n-aria2-", "luci-i18n-ddns-", "luci-i18n-hd-idle-",
         "luci-i18n-nlbwmon-", "luci-i18n-watchcat-", "luci-i18n-adblock-",
         "luci-i18n-minidlna-", "luci-i18n-samba4-", "luci-i18n-ksmbd-",
-        "luci-i18n-smartdns-", "luci-i18n-upnp-",
+        "luci-i18n-smartdns-", "luci-i18n-upnp-", "luci-i18n-sqm-",
     )
     return name.startswith(prefixes)
 
 def is_protected(name):
     if name.startswith(("kmod-", "luci-theme-", "luci-app-", "luci-i18n-",
-                        "luci-proto-", "luci-mod-")):
+                        "luci-proto-", "luci-mod-", "collectd-mod-")):
         return True
     return name in {
         "kernel", "libc", "busybox", "base-files", "procd", "netifd",
         "ubus", "ubusd", "uci", "firewall4", "dnsmasq", "dnsmasq-full",
         "dropbear", "luci", "luci-base", "luci-ssl-openssl", "block-mount",
-        "ttyd", "luci-app-ttyd", "luci-theme-argon",
-        "wireguard-tools", "luci-proto-wireguard",
+        "ttyd", "luci-app-ttyd", "luci-theme-argon", "luci-theme-bootstrap",
+        "wireguard-tools", "luci-proto-wireguard", "luci-proto-ppp",
+        "collectd", "luci-app-statistics",
+        "r8169-firmware", "r8152-firmware", "brcmfmac-firmware-usb",
+        "wifi-scripts", "wireless-regdb", "chat",
+        "iwinfo", "libiwinfo20230701", "libiwinfo-lua", "libiwinfo-data",
         "rpcd", "uhttpd", "odhcpd-ipv6only", "odhcp6c",
         "luci-lib-uqr",
     }
@@ -446,7 +489,7 @@ done < "$WORK/keepers-present.txt"
 
 for menu in luci-app-aria2 luci-app-ddns luci-app-hd-idle luci-app-nlbwmon \
     luci-app-watchcat luci-app-adblock luci-app-minidlna luci-app-samba4 \
-    luci-app-ksmbd luci-app-smartdns luci-app-upnp; do
+    luci-app-ksmbd luci-app-smartdns luci-app-upnp luci-app-sqm; do
     if [ -e "$ROOTFS/usr/share/luci/menu.d/${menu}.json" ]; then
         echo "ERROR: LuCI menu still present: ${menu}.json" >&2
         leftover=1

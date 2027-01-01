@@ -29,11 +29,13 @@ GitHub Actions 工作流 **Build r3swrt from official rootfs**
 2. 保持官方 `rootfs` 大小（自动解析 `parameter.txt` 偏移与 `ROOTFS_BLOCKS`），把 `userdata`（挂载为 `/overlay`，LuCI「磁盘空间」）扩到 **5 GiB**（可通过 `USERDATA_GIB` 调整），`opt:grow` 作为尾部分区，并动态计算 `RAW_SIZE_MB`
 3. `scripts/remove-official-services.sh` 按已安装 apk 数据库匹配并卸载这些预装服务
    及其 LuCI / i18n 包：Aria2、动态 DNS、硬盘休眠、带宽监控、Watchcat、Adblock、
-   miniDLNA、网络共享（samba4 / ksmbd / wsdd2）、SmartDNS、UPnP。
+   miniDLNA、网络共享（samba4 / ksmbd / wsdd2）、SmartDNS、UPnP，以及
+   非中文 `luci-i18n-*` 多语言包、无用的 Wi-Fi 守护/固件（保留板载有线 `r8169-firmware`）、
+   PPP/3G/QMI/Mesh（保留 `luci-proto-ppp`）、SQM、`owut`/`strace` 与多余主题（保留 `bootstrap`）。
    卸载后继续清掉残留的 `/etc/config`、`/etc/uci-defaults`、`/etc/init.d`、
    `/etc/hotplug.d` 和 LuCI 菜单，并 `apk del` 只被这些服务依赖的孤立库
    （例如 minidlna 的媒体库、samba 的 avahi/dbus）。
-   ttyd、Argon、eMMC、防火墙、Docker 相关包以及后续注入的
+   ttyd、统计（`luci-app-statistics`/`collectd`）、Argon、eMMC、防火墙、Docker 相关包以及后续注入的
    OpenClash / Lucky / AdGuard Home 等不会被匹配。
 4. 写入首次启动网络默认值：`br-lan` 桥接 `eth0`，LAN 地址 **`192.168.2.254/24`**；`wan` / `wan6` 使用 `eth1`（`dhcp` / `dhcpv6`）
 5. 自动检测官方 `lib/modules/<kernel>` 版本与 `DISTRIB_RELEASE` 系列号：仅在 `kmod-inet-diag` 未安装且内核树确含 `inet_diag.ko*` 时生成匹配版本的假包；预置 OpenClash Mihomo Smart 核心和 GeoIP / GeoSite；克隆 `sd-fuse_rk3566` 时优先匹配 `kernel-<major.minor>.y` 分支（不存在则回退 `kernel-6.1.y`）

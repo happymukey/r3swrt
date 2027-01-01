@@ -65,7 +65,7 @@ jobs:
           Built from FriendlyElec ${{ env.OFFICIAL_ASSET_NAME }}
           (${{ env.OFFICIAL_BASE_TAG }}). Kernel ${{ env.OFFICIAL_KERNEL_VER }} and U-Boot are untouched.
           Layout: official rootfs, 5 GiB userdata (/overlay), opt:grow.
-          Removed 10 unused official services. WireGuard moved to Services.
+          Removed 10 unused official services, non-zh-cn LuCI packs, unused Wi-Fi/PPP/3G/QMI/Mesh/SQM/owut/strace/extra themes (kept 统计/collectd). WireGuard moved to Services.
           OpenWrt 25.12.7 security patches: uhttpd, uhttpd-mod-ubus,
           dnsmasq-full, odhcpd-ipv6only.
           Core vendor packages pinned in /etc/apk/world; upstream target feed disabled.
