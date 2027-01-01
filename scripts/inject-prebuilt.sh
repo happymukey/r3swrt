@@ -6,9 +6,10 @@
 # default userspace) are installed from prebuilt .apk feeds:
 #   - ImmortalWrt packages-25.12 feed only (openclash, adguardhome,
 #     rtp2httpd, vlmcsd, ruby, ...)
-#   - pinned local .apk files for Lucky 3.8.1 (FloatingDream528/luci-app-lucky),
-#     Alpha theme 3.9.7-beta2 + alpha-config (derisamedia/luci-theme-alpha),
-#     and aurora (wukongdaily/apk), all verified by sha256.
+#   - latest GitHub Releases .apk/.zip assets (verified via SHA-256 digest)
+#     for Lucky 3.x (FloatingDream528/luci-app-lucky, override LUCKY_TAG),
+#     Alpha theme + config (derisamedia/luci-theme-alpha, override ALPHA_TAG),
+#     and Aurora theme (eamonxg/luci-theme-aurora, override AURORA_TAG).
 # Argon theme/config is intentionally excluded (removed in remove-official-services.sh).
 # Kernel, U-Boot, rkbin and kmods stay on the vendor 6.1 image and
 # are never pulled from upstream feeds (those are built for kernel 6.12).
@@ -109,46 +110,155 @@ for pkg in $FEED_PACKAGES; do
     fi
 done
 
-# Lucky 3.8.1 zip (FloatingDream528/luci-app-lucky) — matches live 3.x config format.
-LUCKY_ZIP_URL="https://github.com/FloatingDream528/luci-app-lucky/releases/download/lucky-3.8.1/lucky-3.8.1-aarch64_generic.zip"
-LUCKY_ZIP_SHA256="badacf0e567b415283a9b5c63f984ccf443352c50ce5bc42733d18f22945bfdf"
-LUCKY_APKS="
-lucky-3.8.1.apk bb7faa109f909a10e866fc333f8dc6a218828571c12cfa6be6d68bc1e7c06845
-luci-app-lucky-3.8.1.apk b329852992e3a3a12307814580d37bd799bfa50db7c7fb9b97265dc36ab413df
-luci-i18n-lucky-zh-cn-26.339.07836~2bf41d8.apk bf48c0a37820a4bf08f3a16c2528a4b48d54384e552c7c6b99eb01f88a5d4c2a
-"
+github_api_get() {
+    local url="$1" dest="$2"
+    local -a hdr=(
+        -H "Accept: application/vnd.github+json"
+        -H "X-GitHub-Api-Version: 2022-11-28"
+        -H "User-Agent: r3swrt-inject-prebuilt"
+    )
+    if [ -n "${GITHUB_TOKEN:-}" ]; then
+        hdr+=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+    fi
+    curl -fsSL --retry 5 --retry-delay 2 "${hdr[@]}" -o "$dest" "$url"
+}
 
-# Pinned local packages: filename sha256 url
-PINNED="
-luci-theme-alpha-3.9.7_beta2-r10.apk 05363d9724b105520037d3ea22212e30325d7a4af7ebee3a02c404da1559690b https://github.com/derisamedia/luci-theme-alpha/releases/download/3.9.7-beta2/luci-theme-alpha-3.9.7_beta2-r10.apk
-luci-app-alpha-config-2.1-r1.apk 229ffd890a355ddb4460d491d6b1ada707c631265a3d7316d7c54a556519d843 https://github.com/derisamedia/luci-theme-alpha/releases/download/3.9.7-beta2/luci-app-alpha-config-2.1-r1.apk
-luci-theme-aurora-0.11.0-r20260208.apk 0e07aeb2d47273d15d6d499e037dac74089ddd500d13c004e636efd86bebccca https://raw.githubusercontent.com/wukongdaily/apk/3afe3eff1c59757d41df99496ec808a86518ce25/run/arm64/aurora/luci-theme-aurora-0.11.0-r20260208.apk
-"
-# NOTE: Alpha config plugin IS intentionally installed; Argon theme/config is
-# intentionally excluded; Aurora config plugin is excluded.
+# Resolve a GitHub release matching all asset regexes.
+# Writes tag_name on line 1, then "name<TAB>sha256<TAB>url" per regex.
+resolve_gh_release() {
+    local repo="$1" tag_override="$2" allow_pre="$3" out_file="$4"
+    shift 4
+    local json_file="$WORK/rel-$(echo "$repo" | tr '/' '_').json"
+    github_api_get "https://api.github.com/repos/${repo}/releases?per_page=20" "$json_file"
+    if ! python3 - "$json_file" "$tag_override" "$allow_pre" "$@" > "$out_file" << 'PY'
+import json
+import re
+import sys
+from pathlib import Path
+
+json_path, tag_override, allow_pre = Path(sys.argv[1]), sys.argv[2], sys.argv[3] == "1"
+patterns = [re.compile(p) for p in sys.argv[4:]]
+
+data = json.loads(json_path.read_text())
+if not isinstance(data, list):
+    raise SystemExit("GitHub Releases API did not return a list")
+
+def sha_from_digest(digest):
+    if isinstance(digest, str) and digest.startswith("sha256:"):
+        val = digest.split(":", 1)[1].strip().lower()
+        if len(val) == 64 and all(c in "0123456789abcdef" for c in val):
+            return val
+    return ""
+
+candidates = []
+for rel in data:
+    if rel.get("draft"):
+        continue
+    tag = rel.get("tag_name") or ""
+    if tag_override and tag != tag_override:
+        continue
+    if not tag_override and rel.get("prerelease") and not allow_pre:
+        continue
+    assets = rel.get("assets") or []
+    matched = []
+    ok = True
+    for pat in patterns:
+        hit = next(
+            (a for a in assets if pat.fullmatch(a.get("name") or "") and a.get("browser_download_url")),
+            None,
+        )
+        if hit is None:
+            ok = False
+            break
+        matched.append(hit)
+    if not ok:
+        continue
+    stamp = rel.get("published_at") or rel.get("created_at") or ""
+    candidates.append((0 if rel.get("prerelease") else 1, stamp, tag, matched))
+
+if not candidates:
+    raise SystemExit(
+        f"no matching release found (tag_override={tag_override!r}, allow_pre={allow_pre})"
+    )
+
+candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+_, _, tag, matched = candidates[0]
+print(tag)
+for asset in matched:
+    print(f"{asset['name']}\t{sha_from_digest(asset.get('digest'))}\t{asset['browser_download_url']}")
+PY
+    then
+        echo "ERROR: failed to resolve release for $repo" >&2
+        exit 1
+    fi
+}
+
+download_and_verify() {
+    local url="$1" dest="$2" sha="$3"
+    curl -fsSL --retry 5 --retry-delay 3 -o "$dest" "$url"
+    [ -s "$dest" ] || { echo "ERROR: empty download from $url" >&2; exit 1; }
+    if [ -n "$sha" ]; then
+        echo "$sha  $dest" | sha256sum -c - >/dev/null \
+            || { echo "ERROR: sha256 mismatch for $dest" >&2; exit 1; }
+    else
+        echo "WARN: no sha256 digest published for $(basename "$dest")" >&2
+    fi
+}
 
 mkdir -p "$WORK/pkgs" "$WORK/pkgs/lucky"
 LOCAL_FILES=()
-curl -fsSL --retry 5 --retry-delay 3 -o "$WORK/pkgs/lucky-3.8.1-aarch64_generic.zip" "$LUCKY_ZIP_URL"
-echo "$LUCKY_ZIP_SHA256  $WORK/pkgs/lucky-3.8.1-aarch64_generic.zip" | sha256sum -c - >/dev/null \
-    || { echo "ERROR: sha256 mismatch for lucky-3.8.1-aarch64_generic.zip" >&2; exit 1; }
-python3 -m zipfile -e "$WORK/pkgs/lucky-3.8.1-aarch64_generic.zip" "$WORK/pkgs/lucky"
-while read -r fname sha; do
-    [ -n "$fname" ] || continue
-    [ -f "$WORK/pkgs/lucky/$fname" ] || { echo "ERROR: missing $fname inside lucky zip" >&2; exit 1; }
-    echo "$sha  $WORK/pkgs/lucky/$fname" | sha256sum -c - >/dev/null \
-        || { echo "ERROR: sha256 mismatch for $fname" >&2; exit 1; }
-    LOCAL_FILES+=("$WORK/pkgs/lucky/$fname")
-    echo "r3swrt: pinned $fname verified"
-done <<< "$LUCKY_APKS"
-while read -r fname sha url; do
-    [ -n "$fname" ] || continue
-    curl -fsSL --retry 5 --retry-delay 3 -o "$WORK/pkgs/$fname" "$url"
-    echo "$sha  $WORK/pkgs/$fname" | sha256sum -c - >/dev/null \
-        || { echo "ERROR: sha256 mismatch for $fname" >&2; exit 1; }
+
+# 1. Latest stable Lucky 3.x (FloatingDream528/luci-app-lucky) — matches 3.x config format.
+LUCKY_TAG="${LUCKY_TAG:-}"
+resolve_gh_release "FloatingDream528/luci-app-lucky" "$LUCKY_TAG" 0 "$WORK/lucky.resolved" \
+    '^lucky-([3-9]|[1-9][0-9]+)\..*-aarch64_generic\.zip$'
+mapfile -t lucky_res < "$WORK/lucky.resolved"
+LUCKY_RESOLVED_TAG="${lucky_res[0]}"
+IFS=$'\t' read -r LUCKY_ZIP_NAME LUCKY_ZIP_SHA LUCKY_ZIP_URL <<< "${lucky_res[1]}"
+echo "r3swrt: Lucky resolved $LUCKY_RESOLVED_TAG ($LUCKY_ZIP_NAME)"
+download_and_verify "$LUCKY_ZIP_URL" "$WORK/pkgs/$LUCKY_ZIP_NAME" "$LUCKY_ZIP_SHA"
+python3 -m zipfile -t "$WORK/pkgs/$LUCKY_ZIP_NAME" >/dev/null
+python3 -m zipfile -e "$WORK/pkgs/$LUCKY_ZIP_NAME" "$WORK/pkgs/lucky"
+LUCKY_CORE_APKS=( $(find "$WORK/pkgs/lucky" -type f -name 'lucky-*.apk' | sort) )
+LUCKY_APP_APKS=( $(find "$WORK/pkgs/lucky" -type f -name 'luci-app-lucky-*.apk' | sort) )
+LUCKY_I18N_APKS=( $(find "$WORK/pkgs/lucky" -type f -name 'luci-i18n-lucky-zh-cn-*.apk' | sort) )
+if [ "${#LUCKY_CORE_APKS[@]}" -ne 1 ] || [ "${#LUCKY_APP_APKS[@]}" -ne 1 ] || [ "${#LUCKY_I18N_APKS[@]}" -ne 1 ]; then
+    echo "ERROR: expected exactly 1 each of lucky/luci-app-lucky/luci-i18n-lucky-zh-cn APKs in $LUCKY_ZIP_NAME" >&2
+    find "$WORK/pkgs/lucky" -maxdepth 3 >&2
+    exit 1
+fi
+if ! [[ "$(basename "${LUCKY_CORE_APKS[0]}")" =~ ^lucky-([3-9]|[1-9][0-9]+)\. ]]; then
+    echo "ERROR: Lucky APK is not 3.x+: $(basename "${LUCKY_CORE_APKS[0]}")" >&2
+    exit 1
+fi
+LOCAL_FILES+=("${LUCKY_CORE_APKS[0]}" "${LUCKY_APP_APKS[0]}" "${LUCKY_I18N_APKS[0]}")
+echo "r3swrt: Lucky APKs staged ($(basename "${LUCKY_CORE_APKS[0]}"), $(basename "${LUCKY_APP_APKS[0]}"), $(basename "${LUCKY_I18N_APKS[0]}"))"
+
+# 2. Latest Alpha theme + config APK (derisamedia/luci-theme-alpha; fallback to prerelease if stable lacks .apk).
+ALPHA_TAG="${ALPHA_TAG:-}"
+resolve_gh_release "derisamedia/luci-theme-alpha" "$ALPHA_TAG" 1 "$WORK/alpha.resolved" \
+    '^luci-theme-alpha-.*\.apk$' '^luci-app-alpha-config-.*\.apk$'
+mapfile -t alpha_res < "$WORK/alpha.resolved"
+ALPHA_RESOLVED_TAG="${alpha_res[0]}"
+echo "r3swrt: Alpha resolved $ALPHA_RESOLVED_TAG"
+for line in "${alpha_res[@]:1}"; do
+    IFS=$'\t' read -r fname sha url <<< "$line"
+    download_and_verify "$url" "$WORK/pkgs/$fname" "$sha"
     LOCAL_FILES+=("$WORK/pkgs/$fname")
-    echo "r3swrt: pinned $fname verified"
-done <<< "$PINNED"
+    echo "r3swrt: verified $fname"
+done
+
+# 3. Latest stable Aurora theme APK (eamonxg/luci-theme-aurora; Aurora config plugin excluded).
+AURORA_TAG="${AURORA_TAG:-}"
+resolve_gh_release "eamonxg/luci-theme-aurora" "$AURORA_TAG" 0 "$WORK/aurora.resolved" \
+    '^luci-theme-aurora-.*\.apk$'
+mapfile -t aurora_res < "$WORK/aurora.resolved"
+AURORA_RESOLVED_TAG="${aurora_res[0]}"
+IFS=$'\t' read -r fname sha url <<< "${aurora_res[1]}"
+echo "r3swrt: Aurora resolved $AURORA_RESOLVED_TAG ($fname)"
+download_and_verify "$url" "$WORK/pkgs/$fname" "$sha"
+LOCAL_FILES+=("$WORK/pkgs/$fname")
+echo "r3swrt: verified $fname"
 if [ -n "${R3SWRT_EXTRA_APKS:-}" ]; then
     for extra in $R3SWRT_EXTRA_APKS; do
         [ -f "$extra" ] || { echo "ERROR: extra apk missing: $extra" >&2; exit 1; }

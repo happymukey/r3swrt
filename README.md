@@ -46,8 +46,11 @@ GitHub Actions 工作流 **Build r3swrt from official rootfs**
 4. 写入首次启动网络默认值：`br-lan` 桥接 `eth0`，LAN 地址 **`192.168.2.254/24`**；`wan` / `wan6` 使用 `eth1`（`dhcp` / `dhcpv6`）
 5. 确认官方内核为 6.1.x、OpenWrt 系列为 25.12 后：仅在 `kmod-inet-diag` 未安装且内核树确含 `inet_diag.ko*` 时生成匹配版本的假包；预置 OpenClash Mihomo Smart 核心和 GeoIP / GeoSite；克隆 `sd-fuse_rk3566` 的 `kernel-6.1.y` 分支
 6. `scripts/inject-prebuilt.sh` 从 ImmortalWrt `packages-25.12`
-   （`aarch64_generic`）以及锁定 SHA-256 的 **Lucky 3.8.1**（`FloatingDream528/luci-app-lucky`）、
-   **Alpha 主题 3.9.7-beta2**（`derisamedia/luci-theme-alpha`）与 Aurora 主题 apk 注入用户态。
+   （`aarch64_generic`）注入核心包，并通过 GitHub Releases API 自动拉取最新
+   **Lucky 3.x**（`FloatingDream528/luci-app-lucky` 正式版）、
+   **Alpha 主题 + 配置插件**（`derisamedia/luci-theme-alpha`）与
+   **Aurora 主题**（`eamonxg/luci-theme-aurora` 正式版），全部按官方 `digest` 校验 SHA-256
+   （可选环境变量 `LUCKY_TAG` / `ALPHA_TAG` / `AURORA_TAG` 手动固定版本）。
    官方 rootfs 路径下不做版本钉死，但注入后审计包清单：只许新增，不许替换底包。
 7. `scripts/upgrade-security-packages.sh` 按 OpenWrt 25.12.7
    （2026-12-21）公告升级已安装的用户态包：`uhttpd` /
@@ -76,9 +79,9 @@ GitHub Actions 工作流 **Build r3swrt from official rootfs**
 |---|---|---|
 | OpenClash | `luci-app-openclash` + Ruby 依赖，核心/Geo 预置 | ImmortalWrt 25.12 源 + vernesong 核心 |
 | AdGuard Home | `adguardhome` + `luci-app-adguardhome` | ImmortalWrt 25.12 源 |
-| Lucky | `lucky-3.8.1` + `luci-app-lucky-3.8.1` + 中文包 | `FloatingDream528/luci-app-lucky` Release + sha256 |
+| Lucky | 最新正式版 `lucky-3.x` + `luci-app-lucky` + 中文包 | `FloatingDream528/luci-app-lucky` Releases（`LUCKY_TAG` 可覆盖）+ sha256 digest |
 | WireGuard | 官方内核已带 `wireguard.ko`；`wireguard-tools` / `luci-proto-wireguard` 预编译 | 官方镜像 + ImmortalWrt 源 |
-| 其它 | **Alpha 3.9.7-beta2**（含配置插件）、Aurora 主题、rtp2httpd、vlmcsd、ttyd、git、vim 等（已移除 Argon） | ImmortalWrt 源 + 锁定 apk |
+| 其它 | 最新 **Alpha**（含配置插件）、最新 **Aurora** 主题、rtp2httpd、vlmcsd、ttyd、git、vim 等（已移除 Argon） | ImmortalWrt 源 + GitHub Releases（`ALPHA_TAG`/`AURORA_TAG` 可覆盖） |
 
 软件源只用 ImmortalWrt `packages-25.12`，不叠加 OpenWrt 官方源。
 安全补丁步骤也从该源取 `uhttpd`、`dnsmasq`、`odhcpd` 的 25.12.7 修复版本。
