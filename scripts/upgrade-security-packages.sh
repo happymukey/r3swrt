@@ -43,7 +43,14 @@ APK_BIN="$(cd "$(dirname "$APK_BIN")" && pwd)/$(basename "$APK_BIN")"
 INSTALLED_DB="$ROOTFS/lib/apk/db/installed"
 [ -f "$INSTALLED_DB" ] || { echo "ERROR: no $INSTALLED_DB" >&2; exit 1; }
 
-FEED_BASE="https://downloads.immortalwrt.org/releases/packages-25.12/aarch64_generic/base"
+OPENWRT_SERIES="25.12"
+if [ -f "$ROOTFS/etc/openwrt_release" ]; then
+    rel="$(grep '^DISTRIB_RELEASE=' "$ROOTFS/etc/openwrt_release" | head -n1 | cut -d= -f2 | tr -d "\"'" || true)"
+    if [[ "$rel" =~ ^([0-9]+\.[0-9]+) ]]; then
+        OPENWRT_SERIES="${BASH_REMATCH[1]}"
+    fi
+fi
+FEED_BASE="https://downloads.immortalwrt.org/releases/packages-${OPENWRT_SERIES}/aarch64_generic/base"
 
 # Minimum patched versions from OpenWrt 25.12.7 / the upstream advisories.
 UHTTPD_MIN="2026.11.05~93b05e0b"
@@ -239,6 +246,10 @@ fi
 if [ "${#TARGETS[@]}" -eq 0 ]; then
     echo "r3swrt: security packages already at patched versions"
 else
+    if [ "$OPENWRT_SERIES" != "25.12" ]; then
+        echo "ERROR: pinned 25.12.7 security advisory filenames cannot be fetched from packages-${OPENWRT_SERIES}; update scripts/upgrade-security-packages.sh for series ${OPENWRT_SERIES}" >&2
+        exit 1
+    fi
     mkdir -p "$WORK/pkgs"
     LOCAL_FILES=()
     for spec in "${TARGETS[@]}"; do

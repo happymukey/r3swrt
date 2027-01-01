@@ -20,9 +20,16 @@ OFFICIAL_ASSET_NAME=""
 APK_STATIC_URL="https://dl-cdn.alpinelinux.org/alpine/edge/main/x86_64/apk-tools-static-3.0.15-r1.apk"
 APK_STATIC_SHA256="36928484b59f36b321ab5bddc7332f6351c72fab841b53e777e52f9fa1e8a680"
 # rootfs is the overlay lower layer and stays the official 1280 MiB
-# (327680 4K blocks). userdata is mounted as /overlay; expand that
-# partition to 5 GiB. opt:grow remains the tail and fills leftover eMMC.
+# (327680 4K blocks / 0x00280000 sectors). userdata is mounted as
+# /overlay; expand that partition to USERDATA_GIB (default 5 GiB = 5120 MiB).
+# opt:grow remains the tail and fills leftover eMMC.
+USERDATA_GIB="${USERDATA_GIB:-5}"
 ROOTFS_BLOCKS=327680
+RAW_SIZE_MB=""
+KERNEL_VER=""
+OPENWRT_SERIES="25.12"
+REQUIRED_KERNEL_SERIES="6.1"
+REQUIRED_OPENWRT_SERIES="25.12"
 
 rm -rf "$WORK"
 mkdir -p "$WORK" "$ART"
@@ -52,8 +59,8 @@ else
     rm -f "$WORK/friendlywrt-releases.json"
 fi
 
-mapfile -t official_resolved < <(
-    python3 - "$WORK/friendlywrt-releases.json" "$OFFICIAL_URL" << 'PY'
+if ! python3 - "$WORK/friendlywrt-releases.json" "$OFFICIAL_URL" \
+    > "$WORK/official-resolved.txt" << 'PY'
 import json
 import re
 import sys
@@ -173,7 +180,11 @@ print(name)
 print(url)
 print(sha_from_digest(asset.get("digest")))
 PY
-)
+then
+    echo "ERROR: failed to resolve the official FriendlyWrt R3S image" >&2
+    exit 1
+fi
+mapfile -t official_resolved < "$WORK/official-resolved.txt"
 
 if [ "${#official_resolved[@]}" -lt 3 ] || [ -z "${official_resolved[0]}" ] || [ -z "${official_resolved[1]}" ] || [ -z "${official_resolved[2]}" ]; then
     echo "ERROR: could not resolve the official FriendlyWrt R3S image" >&2
@@ -229,20 +240,102 @@ fi
 IMGNAME="$(basename "$IMGDIR")"
 echo "r3swrt: unpacked official image directory $IMGNAME"
 
-echo "r3swrt: keep official 1280 MiB rootfs; expand userdata overlay to 5 GiB"
+if ! [[ "$USERDATA_GIB" =~ ^[0-9]+$ ]]; then
+    echo "ERROR: USERDATA_GIB must be an integer number of GiB, got '$USERDATA_GIB'" >&2
+    exit 1
+fi
+if [ "$USERDATA_GIB" -lt 1 ] || [ "$USERDATA_GIB" -gt 32 ]; then
+    echo "ERROR: USERDATA_GIB must be between 1 and 32 GiB, got $USERDATA_GIB" >&2
+    exit 1
+fi
+echo "r3swrt: keep official 1280 MiB rootfs; expand userdata overlay to ${USERDATA_GIB} GiB ($((USERDATA_GIB * 1024)) MiB)"
 PARAM="$IMGDIR/parameter.txt"
-python3 - "$PARAM" << 'PY'
+if ! python3 - "$PARAM" "$USERDATA_GIB" > "$WORK/layout-resolved.txt" << 'PY'
+import math
+import re
 import sys
 from pathlib import Path
+
 p = Path(sys.argv[1])
+userdata_gib = int(sys.argv[2])
+if userdata_gib < 1 or userdata_gib > 32:
+    raise SystemExit(f"USERDATA_GIB must be between 1 and 32, got {userdata_gib}")
+
+EXPECTED_ROOTFS_SECTORS = 0x00280000  # 1280 MiB
 text = p.read_text()
-old = "0x00280000@0x00046000(rootfs),0x00300000@0x002c6000(userdata:grow),-@0x005c6000(opt:grow)"
-new = "0x00280000@0x00046000(rootfs),0x00A00000@0x002c6000(userdata:grow),-@0x00cc6000(opt:grow)"
-if old not in text:
-    raise SystemExit("parameter.txt rootfs layout not the expected official map")
-p.write_text(text.replace(old, new, 1))
-print(p.read_text())
+pattern = re.compile(
+    r"(0x[0-9a-fA-F]+)@(0x[0-9a-fA-F]+)\(rootfs\),"
+    r"(0x[0-9a-fA-F]+)@(0x[0-9a-fA-F]+)\((userdata:grow)\),"
+    r"-@(0x[0-9a-fA-F]+)\((opt:grow)\)"
+)
+match = pattern.search(text)
+if not match:
+    raise SystemExit(
+        "parameter.txt must contain official "
+        "rootfs + userdata:grow + opt:grow; "
+        "plain (userdata) or (opt) is rejected"
+    )
+
+rootfs_sz = int(match.group(1), 16)
+rootfs_off = int(match.group(2), 16)
+userdata_off = int(match.group(4), 16)
+userdata_label = match.group(5)
+opt_label = match.group(7)
+
+if rootfs_sz != EXPECTED_ROOTFS_SECTORS:
+    raise SystemExit(
+        f"rootfs must stay 1280 MiB (0x{EXPECTED_ROOTFS_SECTORS:08x} sectors), "
+        f"got 0x{rootfs_sz:08x}"
+    )
+if userdata_label != "userdata:grow" or opt_label != "opt:grow":
+    raise SystemExit("parameter.txt must keep userdata:grow and final opt:grow")
+if rootfs_sz % 8 != 0:
+    raise SystemExit(f"rootfs sector count {rootfs_sz} is not 4K-block aligned")
+if userdata_off != rootfs_off + rootfs_sz:
+    raise SystemExit(
+        f"userdata offset {userdata_off:#x} != rootfs end {rootfs_off + rootfs_sz:#x}"
+    )
+
+rootfs_blocks = rootfs_sz // 8
+if rootfs_blocks != 327680:
+    raise SystemExit(f"ROOTFS_BLOCKS must be 327680, got {rootfs_blocks}")
+new_userdata_sz = userdata_gib * 1024 * 1024 * 2
+new_opt_off = userdata_off + new_userdata_sz
+# Leave ~1.25 GiB for opt in the packed raw image; first boot grows opt.
+raw_size_mb = max(
+    8192,
+    int(math.ceil((new_opt_off * 512 / 1_000_000 + 1280) / 512) * 512),
+)
+opt_start_mb = new_opt_off * 512 / 1_000_000
+if opt_start_mb + 256 > raw_size_mb:
+    raise SystemExit(
+        f"USERDATA_GIB={userdata_gib} leaves no room for opt inside RAW_SIZE_MB={raw_size_mb}"
+    )
+
+replacement = (
+    f"0x{rootfs_sz:08x}@0x{rootfs_off:08x}(rootfs),"
+    f"0x{new_userdata_sz:08x}@0x{userdata_off:08x}(userdata:grow),"
+    f"-@0x{new_opt_off:08x}(opt:grow)"
+)
+new_text = text[:match.start()] + replacement + text[match.end():]
+p.write_text(new_text)
+print(rootfs_blocks)
+print(raw_size_mb)
+print(replacement)
 PY
+then
+    echo "ERROR: failed to validate or rewrite parameter.txt" >&2
+    exit 1
+fi
+mapfile -t layout_resolved < "$WORK/layout-resolved.txt"
+if [ "${#layout_resolved[@]}" -lt 3 ] || [ "${layout_resolved[0]}" != "327680" ] || [ -z "${layout_resolved[1]}" ]; then
+    echo "ERROR: parameter.txt layout parser returned unexpected output" >&2
+    exit 1
+fi
+ROOTFS_BLOCKS="${layout_resolved[0]}"
+RAW_SIZE_MB="${layout_resolved[1]}"
+echo "r3swrt: layout ${layout_resolved[2]}"
+echo "r3swrt: layout ROOTFS_BLOCKS=$ROOTFS_BLOCKS RAW_SIZE_MB=$RAW_SIZE_MB USERDATA_GIB=$USERDATA_GIB"
 # Official userdata.img is a 200 MiB filesystem. sd-fuse writes it into
 # the 5 GiB userdata partition; FriendlyWrt first boot then resize2fs
 # the overlay to fill that partition. opt stays after userdata, so
@@ -253,6 +346,42 @@ mount -o loop "$WORK/rootfs.raw" "$WORK/mnt"
 tar -C "$WORK/mnt" -cf - . | tar -C "$WORK/rootfs" -xf -
 umount "$WORK/mnt"
 rm -f "$WORK/rootfs.raw"
+
+# Detect official kernel version and OpenWrt release series dynamically.
+mapfile -t kmods_dirs < <(find "$WORK/rootfs/lib/modules" -mindepth 1 -maxdepth 1 -type d | sort)
+if [ "${#kmods_dirs[@]}" -ne 1 ]; then
+    echo "ERROR: expected exactly 1 kernel module dir in rootfs/lib/modules, found ${#kmods_dirs[@]}: ${kmods_dirs[*]}" >&2
+    exit 1
+fi
+KERNEL_VER="$(basename "${kmods_dirs[0]}")"
+kernel_series="${KERNEL_VER%.*}"
+if [ "$kernel_series" != "$REQUIRED_KERNEL_SERIES" ]; then
+    echo "ERROR: official kernel $KERNEL_VER is not ${REQUIRED_KERNEL_SERIES}.x; FriendlyElec jumped to a new major kernel series" >&2
+    exit 1
+fi
+export OFFICIAL_KERNEL_VER="$KERNEL_VER"
+printf '%s\n' "$KERNEL_VER" > "$WORK/official-kernel-ver.txt"
+printf '%s\n' "$USERDATA_GIB" > "$WORK/userdata-gib.txt"
+if [ -n "${GITHUB_ENV:-}" ]; then
+    echo "OFFICIAL_KERNEL_VER=$KERNEL_VER" >> "$GITHUB_ENV"
+    echo "USERDATA_GIB=$USERDATA_GIB" >> "$GITHUB_ENV"
+fi
+if [ ! -f "$WORK/rootfs/etc/openwrt_release" ]; then
+    echo "ERROR: official rootfs is missing /etc/openwrt_release" >&2
+    exit 1
+fi
+rel="$(grep '^DISTRIB_RELEASE=' "$WORK/rootfs/etc/openwrt_release" | head -n1 | cut -d= -f2 | tr -d "\"'" || true)"
+if [[ "$rel" =~ ^([0-9]+\.[0-9]+) ]]; then
+    OPENWRT_SERIES="${BASH_REMATCH[1]}"
+else
+    echo "ERROR: could not parse DISTRIB_RELEASE from official rootfs: '$rel'" >&2
+    exit 1
+fi
+if [ "$OPENWRT_SERIES" != "$REQUIRED_OPENWRT_SERIES" ]; then
+    echo "ERROR: official OpenWrt series $OPENWRT_SERIES is not ${REQUIRED_OPENWRT_SERIES}; FriendlyElec jumped to a new OpenWrt series" >&2
+    exit 1
+fi
+echo "r3swrt: detected kernel=$KERNEL_VER openwrt_series=$OPENWRT_SERIES"
 
 # Drop unused FriendlyWrt extras before injection. Doing this first
 # keeps inject-prebuilt.sh's installed-name snapshot from seeing
@@ -336,31 +465,46 @@ if [ ! -f "$WORK/rootfs/etc/openclash/core/clash_meta" ]; then
         -o "$WORK/rootfs/etc/openclash/GeoSite.dat"
 fi
 
-# inet_diag.ko is already in the official kernel tree. The package
-# kmod-inet-diag is not installed, and OpenClash depends on that name.
-echo "r3swrt: dummy kmod-inet-diag (module already on disk)"
-curl -fL --retry 5 --retry-delay 2 -o "$WORK/apk-tools-static.apk" "$APK_STATIC_URL"
-echo "$APK_STATIC_SHA256  $WORK/apk-tools-static.apk" | sha256sum -c -
-mkdir -p "$WORK/apkstatic"
-tar -xOf "$WORK/apk-tools-static.apk" sbin/apk.static > "$WORK/apk.static" 2>/dev/null || true
-if [ ! -s "$WORK/apk.static" ]; then
-    # apk v3 container: let the official apk extract it
-    qemu-aarch64-static -L "$WORK/rootfs" "$WORK/rootfs/usr/bin/apk" \
-        extract --allow-untrusted --destination "$WORK/apkstatic" \
-        "$WORK/apk-tools-static.apk"
-    cp "$WORK/apkstatic/sbin/apk.static" "$WORK/apk.static"
+# inet_diag.ko is usually built into the official kernel tree without a
+# separate kmod-inet-diag apk entry, which OpenClash depends on.
+EXTRA_APKS=""
+if awk '/^P:kmod-inet-diag$/{found=1} END{exit !found}' "$WORK/rootfs/lib/apk/db/installed"; then
+    echo "r3swrt: kmod-inet-diag already installed in official rootfs"
+else
+    INET_DIAG_KO="$(find "$WORK/rootfs/lib/modules/$KERNEL_VER" -name 'inet_diag.ko*' -print -quit 2>/dev/null || true)"
+    if [ -z "$INET_DIAG_KO" ]; then
+        echo "ERROR: kmod-inet-diag is not installed and inet_diag.ko* was not found under lib/modules/$KERNEL_VER" >&2
+        exit 1
+    fi
+    echo "r3swrt: dummy kmod-inet-diag (${KERNEL_VER}-r1 for $INET_DIAG_KO)"
+    curl -fL --retry 5 --retry-delay 2 -o "$WORK/apk-tools-static.apk" "$APK_STATIC_URL"
+    echo "$APK_STATIC_SHA256  $WORK/apk-tools-static.apk" | sha256sum -c -
+    mkdir -p "$WORK/apkstatic"
+    tar -xOf "$WORK/apk-tools-static.apk" sbin/apk.static > "$WORK/apk.static" 2>/dev/null || true
+    if [ ! -s "$WORK/apk.static" ]; then
+        # apk v3 container: let the official apk extract it
+        qemu-aarch64-static -L "$WORK/rootfs" "$WORK/rootfs/usr/bin/apk" \
+            extract --allow-untrusted --destination "$WORK/apkstatic" \
+            "$WORK/apk-tools-static.apk"
+        cp "$WORK/apkstatic/sbin/apk.static" "$WORK/apk.static"
+    fi
+    chmod +x "$WORK/apk.static"
+    "$WORK/apk.static" mkpkg --output "$WORK/kmod-inet-diag.apk" \
+        --info name:kmod-inet-diag \
+        --info "version:${KERNEL_VER}-r1" \
+        --info arch:aarch64_generic \
+        --info description:"inet_diag.ko shipped in the official FriendlyWrt kernel" \
+        --info license:GPL-2.0 \
+        --info origin:kernel
+    EXTRA_APKS="$WORK/kmod-inet-diag.apk"
 fi
-chmod +x "$WORK/apk.static"
-"$WORK/apk.static" mkpkg --output "$WORK/kmod-inet-diag.apk" \
-    --info name:kmod-inet-diag \
-    --info version:6.1.141-r1 \
-    --info arch:aarch64_generic \
-    --info description:"inet_diag.ko shipped in the official FriendlyWrt kernel" \
-    --info license:GPL-2.0 \
-    --info origin:kernel
 
 export R3SWRT_QEMU_ROOT="$WORK/rootfs"
-export R3SWRT_EXTRA_APKS="$WORK/kmod-inet-diag.apk"
+if [ -n "$EXTRA_APKS" ]; then
+    export R3SWRT_EXTRA_APKS="$EXTRA_APKS"
+else
+    unset R3SWRT_EXTRA_APKS || true
+fi
 bash "$REPO/scripts/inject-prebuilt.sh" "$WORK/rootfs" "$WORK/rootfs/usr/bin/apk"
 
 # After injection so dnsmasq-full (OpenClash) is the installed variant.
@@ -372,17 +516,100 @@ bash "$REPO/scripts/upgrade-security-packages.sh" \
 echo "r3swrt: move WireGuard LuCI menu to Services"
 bash "$REPO/scripts/relocate-luci-wireguard.sh" "$WORK/rootfs"
 
+echo "r3swrt: pin core vendor packages in /etc/apk/world and disable upstream target feed"
+python3 - "$WORK/rootfs/lib/apk/db/installed" "$WORK/rootfs/etc/apk/world" << 'PY'
+import sys
+from pathlib import Path
+
+installed_path, world_path = Path(sys.argv[1]), Path(sys.argv[2])
+pin_names = ("busybox", "procd", "procd-seccomp", "procd-ujail", "netifd")
+versions = {}
+pkg = None
+for line in installed_path.read_text().splitlines():
+    if line.startswith("P:"):
+        pkg = line[2:].strip()
+    elif line.startswith("V:") and pkg in pin_names:
+        versions[pkg] = line[2:].strip()
+        pkg = None
+    elif not line:
+        pkg = None
+
+missing = [name for name in pin_names if name not in versions]
+if missing:
+    raise SystemExit("ERROR: cannot pin missing core packages: " + ", ".join(missing))
+if not world_path.is_file():
+    raise SystemExit(f"ERROR: missing apk world file: {world_path}")
+
+lines = world_path.read_text().splitlines()
+out = []
+seen = set()
+for line in lines:
+    stripped = line.strip()
+    base = stripped.split("=", 1)[0].split("~", 1)[0].split("<", 1)[0].split(">", 1)[0]
+    if base in versions:
+        if base not in seen:
+            out.append(f"{base}={versions[base]}")
+            seen.add(base)
+        continue
+    out.append(line)
+for name in pin_names:
+    if name not in seen:
+        out.append(f"{name}={versions[name]}")
+world_path.write_text("\n".join(out) + "\n")
+for name in pin_names:
+    print(f"  pinned {name}={versions[name]}")
+PY
+
+# The official distfeeds.list target line points at
+# downloads.openwrt.org/.../targets/rockchip/armv8/packages. That feed
+# ships kmods and base-files built for the upstream kernel, which does
+# not match FriendlyElec's 6.1 image. Commenting it out is safe because
+# the networking tools that feed would otherwise provide (ip-full,
+# iptables-nft, xtables-nft, tc-tiny) stay preinstalled on this rootfs.
+# Other distfeeds lines stay enabled for architecture-independent
+# userspace packages.
+DISTFEEDS="$WORK/rootfs/etc/apk/repositories.d/distfeeds.list"
+if [ ! -f "$DISTFEEDS" ]; then
+    echo "ERROR: expected apk feed file missing: $DISTFEEDS" >&2
+    exit 1
+fi
+if ! grep -Eq '^https?://[^ ]*/targets/rockchip/armv8/packages/' "$DISTFEEDS"; then
+    echo "ERROR: expected upstream target feed line missing from $DISTFEEDS" >&2
+    cat "$DISTFEEDS" >&2
+    exit 1
+fi
+sed -i 's|^\(https\?://[^ ]*/targets/rockchip/armv8/packages/.*\)|# disabled by r3swrt (incompatible upstream kernel/base-files feed): \1|' "$DISTFEEDS"
+if grep -Eq '^https?://[^ ]*/targets/rockchip/armv8/packages/' "$DISTFEEDS"; then
+    echo "ERROR: upstream target feed is still enabled in $DISTFEEDS" >&2
+    cat "$DISTFEEDS" >&2
+    exit 1
+fi
+echo "r3swrt: disabled upstream rockchip/armv8 target feed; kept preinstalled ip-full/iptables-nft/xtables-nft/tc-tiny"
+echo "r3swrt: remaining distfeeds:"
+sed 's/^/  /' "$DISTFEEDS"
+
 echo "r3swrt: repack rootfs with enough inodes"
-git clone --depth 1 -b kernel-6.1.y https://github.com/friendlyarm/sd-fuse_rk3566 "$WORK/sd-fuse"
+SDFUSE_REPO="https://github.com/friendlyarm/sd-fuse_rk3566"
+SDFUSE_BRANCH="kernel-${REQUIRED_KERNEL_SERIES}.y"
+if ! SDFUSE_HEADS="$(git ls-remote --heads "$SDFUSE_REPO" "$SDFUSE_BRANCH")"; then
+    echo "ERROR: git ls-remote failed for $SDFUSE_REPO $SDFUSE_BRANCH" >&2
+    exit 1
+fi
+if [ -z "$SDFUSE_HEADS" ]; then
+    echo "ERROR: sd-fuse branch $SDFUSE_BRANCH not found on $SDFUSE_REPO" >&2
+    exit 1
+fi
+echo "r3swrt: cloning sd-fuse branch $SDFUSE_BRANCH"
+git clone --depth 1 -b "$SDFUSE_BRANCH" "$SDFUSE_REPO" "$WORK/sd-fuse"
 INODES=$(( $(find "$WORK/rootfs" | wc -l) + 8192 ))
 MKE2FS="$WORK/sd-fuse/tools/mke2fs"
 [ -x "$MKE2FS" ] || MKE2FS="$WORK/sd-fuse/tools/$(uname -m)/mke2fs"
-# Keep the official 1280 MiB rootfs. Extra inodes cover injected packages.
+# Keep the official rootfs size. Extra inodes cover injected packages.
 MKE2FS_CONFIG="$WORK/sd-fuse/tools/mke2fs.conf" \
     "$MKE2FS" -0 -E android_sparse -t ext4 -L rootfs -M /root -b 4096 \
     -N "$INODES" -d "$WORK/rootfs" "$IMGDIR/rootfs.img" "$ROOTFS_BLOCKS"
 
-echo "r3swrt: check repacked rootfs is the official 1280 MiB and still sparse"
+echo "r3swrt: check repacked rootfs matches official size and is still sparse"
 python3 - "$IMGDIR/rootfs.img" "$ROOTFS_BLOCKS" << 'PY'
 import struct, sys
 data = open(sys.argv[1], "rb").read(28)
@@ -398,23 +625,69 @@ echo "r3swrt: pack SD image from official kernel and U-Boot"
 # from there. Output lands in sd-fuse/out/.
 ln -sfn "$IMGDIR" "$WORK/sd-fuse/$IMGNAME"
 mkdir -p "$WORK/sd-fuse/out"
-# opt starts at 0xcc6000 sectors (6540 MiB). FriendlyWrt's default
-# RAW_SIZE_MB=4000 is too small for that layout; 8192 decimal MB leaves
-# about 1.2 GiB for opt in the packed image. First boot then grows opt.
+IMG_OUT="R3S-Series-r3swrt-official-${OPENWRT_SERIES}.img"
+TGZ_OUT="images-R3S-Series-r3swrt-official-${OPENWRT_SERIES}.tgz"
 (
     cd "$WORK/sd-fuse"
-    RAW_SIZE_MB=8192 SDFUSE_NONINTERACTIVE=y \
-        ./mk-sd-image.sh "$IMGNAME" R3S-Series-r3swrt-official-25.12.img
+    RAW_SIZE_MB="$RAW_SIZE_MB" SDFUSE_NONINTERACTIVE=y \
+        ./mk-sd-image.sh "$IMGNAME" "$IMG_OUT"
 )
-mv "$WORK/sd-fuse/out/R3S-Series-r3swrt-official-25.12.img" \
-    "$ART/R3S-Series-r3swrt-official-25.12.img"
-gzip -f "$ART/R3S-Series-r3swrt-official-25.12.img"
+mv "$WORK/sd-fuse/out/$IMG_OUT" "$ART/$IMG_OUT"
+echo "r3swrt: verify GPT layout rootfs=1280 MiB userdata=${USERDATA_GIB} GiB opt:grow"
+python3 - "$ART/$IMG_OUT" "$USERDATA_GIB" << 'PY'
+import struct
+import sys
+from pathlib import Path
 
-tar -C "$WORK" -czf "$ART/images-R3S-Series-r3swrt-official-25.12.tgz" "$IMGNAME"
+img = Path(sys.argv[1])
+userdata_gib = int(sys.argv[2])
+with img.open("rb") as fh:
+    mbr = fh.read(512)
+    hdr = fh.read(512)
+    # Protective MBR then GPT header at LBA 1.
+    if mbr[510:512] != b"\x55\xaa":
+        raise SystemExit("packed image is missing a protective MBR")
+    if hdr[0:8] != b"EFI PART":
+        raise SystemExit("packed image is missing a GPT header")
+    part_lba = struct.unpack_from("<Q", hdr, 72)[0]
+    part_count = struct.unpack_from("<I", hdr, 80)[0]
+    part_size = struct.unpack_from("<I", hdr, 84)[0]
+    fh.seek(part_lba * 512)
+    table = fh.read(part_count * part_size)
+parts = []
+for i in range(part_count):
+    entry = table[i * part_size:(i + 1) * part_size]
+    if entry[0:16] == b"\x00" * 16:
+        continue
+    first, last = struct.unpack_from("<QQ", entry, 32)
+    name = entry[56:128].decode("utf-16le").split("\x00", 1)[0]
+    size_mib = (last - first + 1) * 512 / 1024 / 1024
+    parts.append((name, first, last, size_mib))
+
+by_name = {name: (first, last, size) for name, first, last, size in parts}
+if "rootfs" not in by_name or "userdata" not in by_name or "opt" not in by_name:
+    raise SystemExit(f"GPT is missing rootfs/userdata/opt: {[p[0] for p in parts]}")
+rootfs_mib = by_name["rootfs"][2]
+userdata_mib = by_name["userdata"][2]
+if abs(rootfs_mib - 1280) > 0.1:
+    raise SystemExit(f"rootfs GPT size is {rootfs_mib} MiB, expected 1280 MiB")
+expected_userdata = userdata_gib * 1024
+if abs(userdata_mib - expected_userdata) > 0.1:
+    raise SystemExit(
+        f"userdata GPT size is {userdata_mib} MiB, expected {expected_userdata} MiB"
+    )
+if by_name["opt"][0] <= by_name["userdata"][1]:
+    raise SystemExit("opt does not start after userdata")
+print(f"GPT rootfs {rootfs_mib:.0f} MiB, userdata {userdata_mib:.0f} MiB, opt present")
+for name, first, last, size in parts:
+    print(f"  {name}: LBA {first}-{last} ({size:.1f} MiB)")
+PY
+gzip -f "$ART/$IMG_OUT"
+
+tar -C "$WORK" -czf "$ART/$TGZ_OUT" "$IMGNAME"
 (
     cd "$ART"
-    sha256sum R3S-Series-r3swrt-official-25.12.img.gz \
-        images-R3S-Series-r3swrt-official-25.12.tgz > SHA256SUMS.txt
+    sha256sum "${IMG_OUT}.gz" "$TGZ_OUT" > SHA256SUMS.txt
     cat SHA256SUMS.txt
 )
 echo "r3swrt: official-rootfs image ready"

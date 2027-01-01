@@ -12,7 +12,15 @@
 # After the service packages are gone, leftover UCI/init/hotplug/menu
 # files are deleted and unused reverse-dependencies that only those
 # services needed are pruned. Shared libraries still required by the
-# kept system (firewall, QMI, diskman, ttyd, LuCI, ...) stay.
+# kept system (firewall, diskman, ttyd, LuCI, ...) stay.
+# ip-full, tc-tiny, iptables-nft and xtables-nft stay installed: SQM
+# was their only apk reverse-dependency, but OpenClash, preinit and
+# LuCI still need /sbin/ip, /sbin/tc and /usr/sbin/iptables.
+# gawk and coreutils-sort likewise stay so /usr/bin/awk and
+# /usr/bin/sort do not become dangling alternatives.
+# ppp / ppp-mod-pppoe are removed. luci-proto-ppp stays installed
+# because luci-light hard-depends on it; only its LuCI protocol
+# frontend files are deleted so PPPoE/PPP/L2TP/PPTP options disappear.
 #
 # Usage: remove-official-services.sh <rootfs-dir> <apk-binary>
 set -euo pipefail
@@ -59,23 +67,97 @@ list_installed() {
     ' "$INSTALLED_DB" | sort -u
 }
 
+# Resolve a rootfs symlink without following host absolute paths.
+# Prints the rootfs-relative path of the final target, or returns 1.
+resolve_rootfs_path() {
+    python3 - "$ROOTFS" "$1" << 'PY'
+import os
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+rel = sys.argv[2].lstrip("/")
+path = root / rel
+seen = set()
+while True:
+    key = str(path)
+    if key in seen:
+        raise SystemExit(1)
+    seen.add(key)
+    if path.is_symlink():
+        target = Path(os.readlink(path))
+        path = (root / str(target).lstrip("/")) if target.is_absolute() else (path.parent / target)
+        continue
+    if path.exists():
+        print(path.relative_to(root))
+        raise SystemExit(0)
+    raise SystemExit(1)
+PY
+}
+
+list_bin_symlinks() {
+    local dir
+    for dir in sbin usr/sbin bin usr/bin; do
+        [ -d "$ROOTFS/$dir" ] || continue
+        find "$ROOTFS/$dir" -maxdepth 1 -type l -printf '%P\n' \
+            | sed "s|^|$dir/|"
+    done | sort -u
+}
+
+list_dangling_bin_symlinks() {
+    local rel
+    while read -r rel; do
+        [ -n "$rel" ] || continue
+        if ! resolve_rootfs_path "$rel" >/dev/null; then
+            printf '%s -> %s\n' "$rel" "$(readlink "$ROOTFS/$rel")"
+        fi
+    done < <(list_bin_symlinks)
+}
+
+# Map alternative symlink paths to the package that installed them.
+snapshot_alternatives() {
+    python3 - "$ROOTFS" << 'PY'
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+pkg_dir = root / "lib/apk/packages"
+if not pkg_dir.is_dir():
+    raise SystemExit(0)
+for alt in sorted(pkg_dir.glob("*.alternatives")):
+    pkg = alt.name[: -len(".alternatives")]
+    text = alt.read_text(errors="replace").strip()
+    if not text:
+        continue
+    for token in text.split():
+        parts = token.split(":")
+        if len(parts) < 2:
+            continue
+        link = parts[1].lstrip("/")
+        print(f"{link}\t{pkg}")
+PY
+}
+
 # Keep these even if a future official image ships them next to the
 # services below. Patterns must not match luci-app-adguardhome, ttyd,
 # Argon, WireGuard, firewall, eMMC helpers, or FriendlyElec base.
 is_keep_pkg() {
     case "$1" in
-        ttyd|luci-app-ttyd|luci-i18n-ttyd-*|\
-        luci-theme-argon|luci-theme-aurora|\
+        ttyd|luci-app-ttyd|luci-i18n-ttyd-zh-cn|\
+        luci-theme-argon|luci-theme-aurora|luci-theme-bootstrap|\
         luci-app-openclash|luci-app-adguardhome|adguardhome|\
-        luci-app-lucky|lucky|luci-i18n-lucky-*|\
-        luci-app-rtp2httpd|luci-i18n-rtp2httpd-*|rtp2httpd|\
-        luci-app-vlmcsd|luci-i18n-vlmcsd-*|vlmcsd|\
+        luci-app-lucky|lucky|luci-i18n-lucky-zh-cn|\
+        luci-app-rtp2httpd|luci-i18n-rtp2httpd-zh-cn|rtp2httpd|\
+        luci-app-vlmcsd|luci-i18n-vlmcsd-zh-cn|vlmcsd|\
         wireguard-tools|luci-proto-wireguard|kmod-wireguard|\
-        luci-app-firewall|luci-i18n-firewall-*|firewall4|\
-        luci-app-package-manager|luci-i18n-package-manager-*|\
-        luci-app-emmc-tools|luci-i18n-emmc-tools-*|\
-        luci-app-diskman|luci-i18n-diskman-*|\
-        docker|dockerd|luci-app-dockerman|luci-i18n-dockerman-*|\
+        luci-app-firewall|luci-i18n-firewall-zh-cn|firewall4|\
+        luci-app-package-manager|luci-i18n-package-manager-zh-cn|\
+        luci-app-emmc-tools|luci-i18n-emmc-tools-zh-cn|\
+        luci-app-diskman|luci-i18n-diskman-zh-cn|\
+        luci-app-statistics|luci-i18n-statistics-zh-cn|collectd|collectd-mod-*|\
+        r8169-firmware|ip-full|tc-tiny|iptables-nft|xtables-nft|\
+        gawk|coreutils-sort|luci-proto-ppp|luci-light|\
+        docker|dockerd|luci-app-dockerman|luci-i18n-dockerman-zh-cn|\
         dnsmasq|dnsmasq-full|dropbear|luci|luci-ssl-openssl|block-mount)
             return 0
             ;;
@@ -132,6 +214,28 @@ is_target_pkg() {
             return 0
             ;;
         miniupnpd|miniupnpd-*|luci-app-upnp|luci-i18n-upnp|luci-i18n-upnp-*)
+            return 0
+            ;;
+        sqm-scripts|luci-app-sqm|luci-i18n-sqm|luci-i18n-sqm-*)
+            return 0
+            ;;
+        hostapd-openssl|hostapd-common|wpa-supplicant-openssl|\
+        iwlwifi-firmware-ax200|iwlwifi-firmware-ax210|\
+        rtl8822be-firmware|rtl8822ce-firmware)
+            return 0
+            ;;
+        ppp|ppp-mod-pppoe|ppp-mod-pppoa|ppp-mod-pppol2tp|\
+        ppp-mod-pptp|ppp-mod-passwordfd|ppp-mod-radius|\
+        luci-proto-3g|luci-proto-qmi|batctl-default)
+            return 0
+            ;;
+        owut|strace|luci-theme-material|luci-theme-openwrt-2020)
+            return 0
+            ;;
+        luci-i18n-*-zh-cn)
+            return 1
+            ;;
+        luci-i18n-*)
             return 0
             ;;
     esac
@@ -198,6 +302,22 @@ cleanup_leftovers() {
         www/luci-static/resources/view/hd_idle.js
         www/luci-static/resources/view/watchcat.js
         www/luci-static/resources/view/status/include/80_upnp.js
+        etc/config/sqm etc/init.d/sqm etc/hotplug.d/iface/11-sqm
+        usr/share/luci/menu.d/luci-app-sqm.json
+        usr/share/rpcd/acl.d/luci-app-sqm.json
+        www/luci-static/resources/view/sqm.js
+        usr/share/luci/menu.d/luci-proto-3g.json
+        usr/share/luci/menu.d/luci-proto-qmi.json
+        usr/lib/lua/luci/model/network/proto_ppp.lua
+        usr/lib/lua/luci/model/network/proto_pppossh.lua
+        www/luci-static/resources/protocol/ppp.js
+        www/luci-static/resources/protocol/pppoe.js
+        www/luci-static/resources/protocol/pppoa.js
+        www/luci-static/resources/protocol/pptp.js
+        www/luci-static/resources/protocol/l2tp.js
+        etc/ppp etc/modules.d/ppp etc/modules.d/pppoe
+        etc/modules.d/pppoa etc/modules.d/pppol2tp
+        usr/sbin/pppd
     )
     for rel in "${cleanup_paths[@]}"; do
         if [ -e "$ROOTFS/$rel" ] || [ -L "$ROOTFS/$rel" ]; then
@@ -271,31 +391,46 @@ def is_target(name):
         "samba4", "luci-app-samba4", "luci-app-ksmbd", "wsdd2",
         "smartdns", "luci-app-smartdns",
         "miniupnpd", "luci-app-upnp", "kmod-fs-ksmbd",
+        "sqm-scripts", "luci-app-sqm",
+        "hostapd-openssl", "hostapd-common", "wpa-supplicant-openssl",
+        "iwlwifi-firmware-ax200", "iwlwifi-firmware-ax210",
+        "rtl8822be-firmware", "rtl8822ce-firmware",
+        "ppp", "luci-proto-3g", "luci-proto-qmi", "batctl-default",
+        "owut", "strace", "luci-theme-material", "luci-theme-openwrt-2020",
     }
     if name in exact:
+        return True
+    if name.startswith("luci-i18n-") and not name.endswith("-zh-cn"):
         return True
     prefixes = (
         "aria2-", "ariang-", "webui-aria2-",
         "ddns-scripts-",
         "samba4-", "ksmbd",
         "miniupnpd-",
+        "ppp-mod-",
         "luci-i18n-aria2-", "luci-i18n-ddns-", "luci-i18n-hd-idle-",
         "luci-i18n-nlbwmon-", "luci-i18n-watchcat-", "luci-i18n-adblock-",
         "luci-i18n-minidlna-", "luci-i18n-samba4-", "luci-i18n-ksmbd-",
-        "luci-i18n-smartdns-", "luci-i18n-upnp-",
+        "luci-i18n-smartdns-", "luci-i18n-upnp-", "luci-i18n-sqm-",
     )
     return name.startswith(prefixes)
 
 def is_protected(name):
     if name.startswith(("kmod-", "luci-theme-", "luci-app-", "luci-i18n-",
-                        "luci-proto-", "luci-mod-")):
+                        "luci-proto-", "luci-mod-", "collectd-mod-")):
         return True
     return name in {
         "kernel", "libc", "busybox", "base-files", "procd", "netifd",
         "ubus", "ubusd", "uci", "firewall4", "dnsmasq", "dnsmasq-full",
-        "dropbear", "luci", "luci-base", "luci-ssl-openssl", "block-mount",
-        "ttyd", "luci-app-ttyd", "luci-theme-argon",
-        "wireguard-tools", "luci-proto-wireguard",
+        "dropbear", "luci", "luci-base", "luci-light", "luci-ssl-openssl", "block-mount",
+        "ttyd", "luci-app-ttyd", "luci-theme-argon", "luci-theme-bootstrap",
+        "wireguard-tools", "luci-proto-wireguard", "luci-proto-ppp",
+        "ip-full", "tc-tiny", "iptables-nft", "xtables-nft",
+        "gawk", "coreutils-sort",
+        "collectd", "luci-app-statistics",
+        "r8169-firmware", "r8152-firmware", "brcmfmac-firmware-usb",
+        "wifi-scripts", "wireless-regdb", "chat",
+        "iwinfo", "libiwinfo20230701", "libiwinfo-lua", "libiwinfo-data",
         "rpcd", "uhttpd", "odhcpd-ipv6only", "odhcp6c",
         "luci-lib-uqr",
     }
@@ -369,6 +504,8 @@ PY
 cp "$INSTALLED_DB" "$WORK/installed-orig"
 
 list_installed > "$WORK/installed-before.txt"
+list_dangling_bin_symlinks > "$WORK/dangling-before.txt"
+snapshot_alternatives > "$WORK/alternatives-before.txt"
 : > "$WORK/targets.txt"
 : > "$WORK/keepers-present.txt"
 while read -r pkg; do
@@ -416,6 +553,22 @@ else
 fi
 
 list_installed > "$WORK/installed-after.txt"
+
+# apk del --no-scripts skips OpenWrt alternative updates, so removed
+# providers can leave dangling links such as /usr/sbin/batctl.
+comm -23 "$WORK/installed-before.txt" "$WORK/installed-after.txt" \
+    > "$WORK/removed-now.txt" || true
+if [ -s "$WORK/alternatives-before.txt" ]; then
+    while IFS=$'\t' read -r link pkg; do
+        [ -n "$link" ] || continue
+        grep -qx "$pkg" "$WORK/removed-now.txt" || continue
+        if [ -L "$ROOTFS/$link" ] && ! resolve_rootfs_path "$link" >/dev/null; then
+            rm -f "$ROOTFS/$link"
+            echo "r3swrt: removed dangling leftover $link from $pkg"
+        fi
+    done < "$WORK/alternatives-before.txt"
+fi
+
 leftover=0
 while read -r pkg; do
     [ -n "$pkg" ] || continue
@@ -446,7 +599,7 @@ done < "$WORK/keepers-present.txt"
 
 for menu in luci-app-aria2 luci-app-ddns luci-app-hd-idle luci-app-nlbwmon \
     luci-app-watchcat luci-app-adblock luci-app-minidlna luci-app-samba4 \
-    luci-app-ksmbd luci-app-smartdns luci-app-upnp; do
+    luci-app-ksmbd luci-app-smartdns luci-app-upnp luci-app-sqm; do
     if [ -e "$ROOTFS/usr/share/luci/menu.d/${menu}.json" ]; then
         echo "ERROR: LuCI menu still present: ${menu}.json" >&2
         leftover=1
@@ -457,12 +610,86 @@ for rel in etc/config/aria2 etc/config/ddns etc/config/hd-idle etc/config/nlbwmo
     etc/config/watchcat etc/config/adblock etc/config/minidlna etc/config/samba4 \
     etc/config/smartdns etc/config/upnpd etc/init.d/aria2 etc/init.d/ddns \
     etc/init.d/smartdns etc/init.d/miniupnpd etc/hotplug.d/iface/95-ddns \
-    etc/hotplug.d/iface/30-nlbwmon etc/hotplug.d/iface/50-miniupnpd; do
+    etc/hotplug.d/iface/30-nlbwmon etc/hotplug.d/iface/50-miniupnpd \
+    www/luci-static/resources/protocol/pppoe.js \
+    www/luci-static/resources/protocol/ppp.js \
+    www/luci-static/resources/protocol/pppoa.js \
+    www/luci-static/resources/protocol/pptp.js \
+    www/luci-static/resources/protocol/l2tp.js \
+    usr/lib/lua/luci/model/network/proto_ppp.lua \
+    usr/lib/lua/luci/model/network/proto_pppossh.lua; do
     if [ -e "$ROOTFS/$rel" ]; then
         echo "ERROR: leftover file still present: $rel" >&2
         leftover=1
     fi
 done
+
+for pkg in ip-full tc-tiny iptables-nft xtables-nft gawk coreutils-sort; do
+    if grep -qx "$pkg" "$WORK/installed-before.txt" \
+        && ! grep -qx "$pkg" "$WORK/installed-after.txt"; then
+        echo "ERROR: required package disappeared: $pkg" >&2
+        leftover=1
+    fi
+done
+
+for pkg in ppp ppp-mod-pppoe; do
+    if grep -qx "$pkg" "$WORK/installed-after.txt"; then
+        echo "ERROR: PPPoE package still installed: $pkg" >&2
+        leftover=1
+    fi
+done
+
+for pkg in luci luci-light luci-proto-ppp; do
+    if grep -qx "$pkg" "$WORK/installed-before.txt" \
+        && ! grep -qx "$pkg" "$WORK/installed-after.txt"; then
+        echo "ERROR: LuCI package disappeared: $pkg" >&2
+        leftover=1
+    fi
+done
+
+for rel in sbin/ip sbin/tc usr/sbin/iptables; do
+    if [ ! -e "$ROOTFS/$rel" ] && [ ! -L "$ROOTFS/$rel" ]; then
+        echo "ERROR: required networking tool missing: /$rel" >&2
+        leftover=1
+    elif ! resolve_rootfs_path "$rel" >/dev/null; then
+        echo "ERROR: required networking tool is a dangling symlink: /$rel -> $(readlink "$ROOTFS/$rel" 2>/dev/null || true)" >&2
+        leftover=1
+    fi
+done
+
+if command -v qemu-aarch64-static >/dev/null 2>&1; then
+    # qemu follows host absolute symlinks, so resolve inside the rootfs
+    # first: /sbin/ip -> /usr/libexec/ip-full is not a host path.
+    ip_real="$(resolve_rootfs_path sbin/ip || true)"
+    tc_real="$(resolve_rootfs_path sbin/tc || true)"
+    iptables_real="$(resolve_rootfs_path usr/sbin/iptables || true)"
+    if [ -z "$ip_real" ] || ! qemu-aarch64-static -L "$ROOTFS" "$ROOTFS/$ip_real" -V >/dev/null 2>&1; then
+        echo "ERROR: /sbin/ip failed to run" >&2
+        leftover=1
+    fi
+    if [ -z "$tc_real" ] || ! qemu-aarch64-static -L "$ROOTFS" "$ROOTFS/$tc_real" -V >/dev/null 2>&1; then
+        echo "ERROR: /sbin/tc failed to run" >&2
+        leftover=1
+    fi
+    # iptables-nft initializes nf_tables even for -V; qemu/user hosts
+    # often lack that protocol, but a launched binary still prints iptables.
+    iptables_out=""
+    if [ -n "$iptables_real" ]; then
+        iptables_out="$(qemu-aarch64-static -L "$ROOTFS" "$ROOTFS/$iptables_real" -V 2>&1 || true)"
+    fi
+    if ! printf '%s\n' "$iptables_out" | grep -qiE 'iptables|xtables'; then
+        echo "ERROR: /usr/sbin/iptables failed to run: $iptables_out" >&2
+        leftover=1
+    fi
+fi
+
+list_dangling_bin_symlinks > "$WORK/dangling-after.txt"
+new_dangling="$(comm -13 "$WORK/dangling-before.txt" "$WORK/dangling-after.txt" || true)"
+if [ -n "$new_dangling" ]; then
+    echo "ERROR: newly dangling symlinks in /sbin /usr/sbin /bin /usr/bin:" >&2
+    printf '%s\n' "$new_dangling" >&2
+    leftover=1
+fi
 
 if [ "$leftover" -ne 0 ] || [ "$missing_keep" -ne 0 ]; then
     echo "r3swrt: official service removal failed verification" >&2
