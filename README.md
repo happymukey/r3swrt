@@ -1,7 +1,7 @@
 # r3swrt
 
 NanoPi R3S（RK3566）专用固件：**友善官方 25.12 镜像为底 + 预编译 apk 注入**。
-`official-rootfs` 是主分支。内核、U-Boot、rkbin 和设备树保持友善官方发布的字节，
+`main` 是主分支，`dev` 为开发分支。内核、U-Boot、rkbin 和设备树保持友善官方发布的字节，
 本仓库不编译 FriendlyWrt，也不改硬件底层。
 
 ## 设计原则
