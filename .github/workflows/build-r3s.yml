@@ -172,21 +172,24 @@ jobs:
               ${FRIENDLYWRT_SRC}/${FRIENDLYWRT_PACKAGE_DIR}
         echo "rootfs_filename=$rootfs_filename" >> $GITHUB_OUTPUT
 
-    - name: Create host package-manager bundle
+    # FriendlyWrt 25.12 rootfs is apk. Never fall through to opkg: if both
+    # binaries exist, the old detector packed opkg and build_img then
+    # looked for apk and died after the long compile.
+    - name: Create host apk bundle
       id: create_host_pm_package
       run: |
         cd project
         source .current_config.mk
-        PM_BIN=
-        [ -f ${FRIENDLYWRT_SRC}/staging_dir/host/bin/apk ]  && PM_BIN=${FRIENDLYWRT_SRC}/staging_dir/host/bin/apk
-        [ -f ${FRIENDLYWRT_SRC}/staging_dir/host/bin/opkg ] && PM_BIN=${FRIENDLYWRT_SRC}/staging_dir/host/bin/opkg
-        if [ -z "$PM_BIN" ]; then
-          echo "ERROR: neither apk nor opkg found under ${FRIENDLYWRT_SRC}/staging_dir/host/bin/"
+        APK_BIN="${FRIENDLYWRT_SRC}/staging_dir/host/bin/apk"
+        if [ ! -x "$APK_BIN" ]; then
+          echo "ERROR: host apk missing at $APK_BIN"
+          echo "Userspace injection needs the apk from this FriendlyWrt build, not opkg."
+          ls -la "${FRIENDLYWRT_SRC}/staging_dir/host/bin" || true
           exit 1
         fi
-        echo "Detected host package manager: $PM_BIN"
+        echo "Host apk: $APK_BIN"
         host_pm_filename="host-pm-25.12.tgz"
-        tar czf ../artifact/${host_pm_filename} "$PM_BIN"
+        tar czf ../artifact/${host_pm_filename} "$APK_BIN"
         echo "host_pm_filename=$host_pm_filename" >> $GITHUB_OUTPUT
 
     - name: Upload rootfs package

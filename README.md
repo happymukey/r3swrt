@@ -33,8 +33,14 @@ NanoPi R3S (RK3566) 专用固件：**友善官方硬件底层 + 指定软件包*
 | AdGuard Home | `adguardhome` + `luci-app-adguardhome` | ImmortalWrt 25.12 源 |
 | Lucky | `lucky` + `luci-app-lucky` | wukongdaily/apk 锁定版本 + sha256 |
 | WireGuard | `kmod-wireguard` 自编，`wireguard-tools`/`luci-proto-wireguard` 预编译 | 厂商内核 + ImmortalWrt 源 |
-| OpenVPN 服务器 | `openvpn-openssl`、`openvpn-easy-rsa`、`luci-app-openvpn-server` | ImmortalWrt / OpenWrt 25.12.5 源 |
+| OpenVPN 服务器 | `openvpn-openssl`、`openvpn-easy-rsa`、`luci-app-openvpn-server` | ImmortalWrt 25.12 源（不用 OpenWrt 官方源，避免换掉底包库） |
 | 其它 | Aurora/Argon 主题（不含配置插件）、rtp2httpd、vlmcsd、ttyd、git、vim 等 | ImmortalWrt 源 + 锁定 apk |
+
+自编范围只剩官方底包和必须跟着 6.1 内核走的 kmod（tun、nft-tproxy、
+inet-diag、wireguard）。其余用户态一律用现成 apk，编译不再带 Ruby/Go/LLVM。
+注入时把已编进 rootfs 的每个包钉死为 `名=版本`，解析依赖只能新增，不能升级
+替换 `libc`、`libubox` 这些底包。软件源只用 ImmortalWrt `packages-25.12`
+（`aarch64_generic`，easy-rsa 也在这里），不叠加 OpenWrt 官方源。
 
 构建时 `scripts/verify-config.sh` 检查内核模块真的被选中、且注入包
 没有被 defconfig 拉回编译；注入后审计包清单，只许新增不许替换基础包。

@@ -5,10 +5,9 @@
 # before ./build.sh sd-img copies it into the image. Tier 1 (extra
 # LuCI/Go packages) and tier 2 (non-essential default userspace) are
 # installed from prebuilt .apk feeds instead of being compiled:
-#   - ImmortalWrt packages-25.12 feed (openclash, adguardhome,
-#     rtp2httpd, vlmcsd, argon, openvpn-server panel, ruby, ...)
-#   - OpenWrt 25.12.5 feed (openvpn-easy-rsa, standard packages)
-#   - pinned local .apk files for lucky + aurora (not in either feed),
+#   - ImmortalWrt packages-25.12 feed only (openclash, adguardhome,
+#     rtp2httpd, vlmcsd, argon, openvpn, easy-rsa, ruby, ...)
+#   - pinned local .apk files for lucky + aurora (not in that feed),
 #     version-locked to a wukongdaily/apk commit with sha256 checks,
 #     the same source the AutoBuildImmortalWrt friendly branch uses.
 # Tier 3 (base system) and tier 4 (kmods/kernel/U-Boot) are compiled
@@ -43,29 +42,33 @@ else
 fi
 echo "r3swrt: $(wc -l < "$WORK/before.txt") packages in compiled rootfs"
 
-# Pin the base system so dependency resolution can never swap it out
-# (same trick ImageBuilder uses).
-pin() { grep -E "^$1-" "$WORK/before.txt" | head -n1 || true; }
-# apk wants name=version; strip the known package name prefix.
+# Pin EVERY compiled package (name=version). apk would otherwise upgrade
+# FriendlyWrt libs to whatever is newer on the ImmortalWrt feed. New
+# packages may be added; nothing already in the official rootfs may move.
+# Same constraint ImageBuilder uses, applied to the whole world.
 PINS=()
-for base in base-files libc kernel; do
-    v="$(pin "$base")"
-    [ -n "$v" ] && PINS+=("$base=${v#$base-}")
-done
-echo "r3swrt: base pins: ${PINS[*]:-none}"
+INSTALLED_DB="$ROOTFS/lib/apk/db/installed"
+[ -f "$INSTALLED_DB" ] || { echo "ERROR: no $INSTALLED_DB" >&2; exit 1; }
+while IFS=$'\t' read -r name ver; do
+    [ -n "$name" ] && [ -n "$ver" ] || continue
+    PINS+=("${name}=${ver}")
+done < <(awk '
+    /^P:/ { p=$0; sub(/^P:[[:space:]]*/, "", p); next }
+    /^V:/ && p != "" { v=$0; sub(/^V:[[:space:]]*/, "", v); print p "\t" v; p="" }
+' "$INSTALLED_DB")
+echo "r3swrt: pinning ${#PINS[@]} compiled packages (base will not be upgraded)"
+[ "${#PINS[@]}" -gt 0 ] || { echo "ERROR: installed db had no packages to pin" >&2; exit 1; }
 
 # --- repositories ----------------------------------------------------------
+# ImmortalWrt 25.12 only. Do not add the OpenWrt feed: a newer libubox /
+# ucode / ca-bundle there would fight the pinned FriendlyWrt base.
+# openvpn-easy-rsa is already in this packages feed (arch all).
 cat > "$WORK/repositories" <<'EOF'
 https://downloads.immortalwrt.org/releases/packages-25.12/aarch64_generic/base/packages.adb
 https://downloads.immortalwrt.org/releases/packages-25.12/aarch64_generic/luci/packages.adb
 https://downloads.immortalwrt.org/releases/packages-25.12/aarch64_generic/packages/packages.adb
 https://downloads.immortalwrt.org/releases/packages-25.12/aarch64_generic/routing/packages.adb
 https://downloads.immortalwrt.org/releases/packages-25.12/aarch64_generic/telephony/packages.adb
-https://downloads.openwrt.org/releases/25.12.5/packages/aarch64_generic/base/packages.adb
-https://downloads.openwrt.org/releases/25.12.5/packages/aarch64_generic/luci/packages.adb
-https://downloads.openwrt.org/releases/25.12.5/packages/aarch64_generic/packages/packages.adb
-https://downloads.openwrt.org/releases/25.12.5/packages/aarch64_generic/routing/packages.adb
-https://downloads.openwrt.org/releases/25.12.5/packages/aarch64_generic/telephony/packages.adb
 EOF
 
 # Tier 1 + tier 2 package names (dependencies resolve automatically).

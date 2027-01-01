@@ -122,6 +122,19 @@ EOF
 chmod 755 friendlywrt/files/etc/uci-defaults/99-r3swrt-network
 echo "r3swrt: friendly-branch network defaults (WAN eth1, LAN eth0, 192.168.2.254)"
 
+# Prebuilt apk (Lucky, Aurora, later updates) are unsigned. Match the
+# friendly branch 25.x default: allow the LuCI package page to install them.
+cat > friendlywrt/files/etc/uci-defaults/98-apk-untrusted <<'EOF'
+#!/bin/sh
+TARGET="/usr/libexec/package-manager-call"
+[ -f "$TARGET" ] || exit 0
+grep -q 'add --allow-untrusted' "$TARGET" || \
+	sed -i 's/^[[:space:]]*action="add"$/                action="add --allow-untrusted"/' "$TARGET"
+exit 0
+EOF
+chmod 755 friendlywrt/files/etc/uci-defaults/98-apk-untrusted
+echo "r3swrt: LuCI will allow unsigned apk installs"
+
 # --- package selection ------------------------------------------------------
 # $R3SWRT_ROOT is the r3swrt repository checkout (set by the workflow).
 cp "$R3SWRT_ROOT/configs/07-r3swrt" configs/rockchip/07-r3swrt
