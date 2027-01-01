@@ -7,9 +7,11 @@ NanoPi R3S（RK3566）专用固件：**友善官方 25.12 镜像为底 + 预编�
 ## 设计原则
 
 **硬件底层严格使用友善官方镜像，不改一处**
-- 底包：FriendlyElec 发布的
-  [images-R3S-Series-FriendlyWrt-25.12](https://github.com/friendlyarm/Actions-FriendlyWrt/releases/download/FriendlyWrt-2026-10-13/images-R3S-Series-FriendlyWrt-25.12.tgz)
-  （`FriendlyWrt-2026-10-13`）
+- 底包：工作流从
+  [friendlyarm/Actions-FriendlyWrt](https://github.com/friendlyarm/Actions-FriendlyWrt/releases)
+  自动拉取最新的 FriendlyWrt 25.12 R3S 发布包
+  `images-R3S-Series-FriendlyWrt-25.12.tgz`。需要固定某一版时，可设置
+  `OFFICIAL_URL` 覆盖下载地址。
 - 内核 / U-Boot / rkbin / DTB 原样保留
 - 本仓库只做用户态：卸载不用的官方预装服务、注入预编译 apk、按 25.12.7
   公告升级 uhttpd / dnsmasq / odhcpd、改 LAN 地址、把 WireGuard 菜单挪到「服务」
@@ -20,7 +22,9 @@ GitHub Actions 工作流 **Build r3swrt from official rootfs**
 （`.github/workflows/build-official-rootfs.yml`）调用
 `scripts/build-official-rootfs.sh`：
 
-1. 下载并校验官方 R3S 25.12 镜像包，解出 `kernel.img`、`uboot.img`、`rootfs.img`
+1. 查询 FriendlyWrt GitHub Releases，下载最新非草稿的 R3S 25.12 镜像包；
+   若 GitHub 提供资源 `digest`（`sha256:...`）则按该值校验，否则确认下载结果是非空 gzip tar 包。
+   然后解出 `kernel.img`、`uboot.img`、`rootfs.img`
 2. 把 `rootfs` 分区扩到 **5 GiB**，`userdata` 保持 **1536 MiB**，`opt:grow` 作为尾部分区
 3. `scripts/remove-official-services.sh` 按已安装 apk 数据库匹配并卸载这些预装服务
    及其 LuCI / i18n 包：Aria2、动态 DNS、硬盘休眠、带宽监控、Watchcat、Adblock、
@@ -83,7 +87,8 @@ OpenClash 只做分流，或反过来，不要两个同时劫持 53。
 sudo -E bash scripts/build-official-rootfs.sh
 ```
 
-产物写到 `artifact/`。
+脚本会请求 GitHub Releases API 解析最新底包。本地若遇到未认证速率限制，可先导出
+`GITHUB_TOKEN`。产物写到 `artifact/`，其中只有 `.img.gz`、`.tgz` 和 `SHA256SUMS.txt`。
 
 ## 刷机与默认信息
 
