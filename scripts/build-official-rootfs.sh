@@ -19,9 +19,10 @@ OFFICIAL_BASE_TAG=""
 OFFICIAL_ASSET_NAME=""
 APK_STATIC_URL="https://dl-cdn.alpinelinux.org/alpine/edge/main/x86_64/apk-tools-static-3.0.15-r1.apk"
 APK_STATIC_SHA256="36928484b59f36b321ab5bddc7332f6351c72fab841b53e777e52f9fa1e8a680"
-# Root filesystem is the writable overlay. Official size is 1280 MiB;
-# expand it to 5 GiB. userdata stays 1536 MiB, opt stays the grow tail.
-ROOTFS_BLOCKS=1310720
+# rootfs is the overlay lower layer and stays the official 1280 MiB
+# (327680 4K blocks). userdata is mounted as /overlay; expand that
+# partition to 5 GiB. opt:grow remains the tail and fills leftover eMMC.
+ROOTFS_BLOCKS=327680
 
 rm -rf "$WORK"
 mkdir -p "$WORK" "$ART"
@@ -228,7 +229,7 @@ fi
 IMGNAME="$(basename "$IMGDIR")"
 echo "r3swrt: unpacked official image directory $IMGNAME"
 
-echo "r3swrt: expand rootfs overlay to 5 GiB"
+echo "r3swrt: keep official 1280 MiB rootfs; expand userdata overlay to 5 GiB"
 PARAM="$IMGDIR/parameter.txt"
 python3 - "$PARAM" << 'PY'
 import sys
@@ -236,12 +237,16 @@ from pathlib import Path
 p = Path(sys.argv[1])
 text = p.read_text()
 old = "0x00280000@0x00046000(rootfs),0x00300000@0x002c6000(userdata:grow),-@0x005c6000(opt:grow)"
-new = "0x00A00000@0x00046000(rootfs),0x00300000@0x00A46000(userdata:grow),-@0x00D46000(opt:grow)"
+new = "0x00280000@0x00046000(rootfs),0x00A00000@0x002c6000(userdata:grow),-@0x00cc6000(opt:grow)"
 if old not in text:
     raise SystemExit("parameter.txt rootfs layout not the expected official map")
 p.write_text(text.replace(old, new, 1))
 print(p.read_text())
 PY
+# Official userdata.img is a 200 MiB filesystem. sd-fuse writes it into
+# the 5 GiB userdata partition; FriendlyWrt first boot then resize2fs
+# the overlay to fill that partition. opt stays after userdata, so
+# userdata:grow does not consume the rest of the disk.
 simg2img "$IMGDIR/rootfs.img" "$WORK/rootfs.raw"
 mkdir -p "$WORK/mnt" "$WORK/rootfs"
 mount -o loop "$WORK/rootfs.raw" "$WORK/mnt"
@@ -257,24 +262,49 @@ export R3SWRT_QEMU_ROOT="$WORK/rootfs"
 bash "$REPO/scripts/remove-official-services.sh" \
     "$WORK/rootfs" "$WORK/rootfs/usr/bin/apk"
 
-# First-boot network defaults: WAN eth0, LAN eth1 at 192.168.2.254.
+# First-boot network defaults: br-lan eth0 at 192.168.2.254, WAN eth1.
+# Official FriendlyWrt board.d maps the opposite way; this script runs
+# after board detection and bridge migration so it can override them.
 mkdir -p "$WORK/rootfs/etc/uci-defaults"
 cat > "$WORK/rootfs/etc/uci-defaults/99-r3swrt-network" << 'EOF'
 #!/bin/sh
 uci set network.wan=interface
-uci set network.wan.device='eth0'
+uci set network.wan.device='eth1'
 uci set network.wan.proto='dhcp'
 uci set network.wan6=interface
-uci set network.wan6.device='eth0'
+uci set network.wan6.device='eth1'
 uci set network.wan6.proto='dhcpv6'
-section=$(uci show network | awk -F '[.=]' '/\.@?device\[[0-9]+\]\.name=.br-lan.$/ {print $2; exit}')
-if [ -n "$section" ]; then
-    uci -q delete "network.$section.ports"
-    uci add_list "network.$section.ports"='eth1'
-fi
+
+# LAN must sit on br-lan even if board.d left lan bound to a raw ethernet
+# device or the br-lan device section is missing.
+uci set network.lan=interface
+uci set network.lan.device='br-lan'
 uci set network.lan.proto='static'
 uci set network.lan.netmask='255.255.255.0'
 uci set network.lan.ipaddr='192.168.2.254'
+uci -q delete network.lan.ifname
+uci -q delete network.lan.type
+
+section=""
+idx=0
+while uci -q get "network.@device[$idx]" >/dev/null; do
+    name=$(uci -q get "network.@device[$idx].name")
+    if [ "$name" = "br-lan" ]; then
+        section="@device[$idx]"
+        break
+    fi
+    idx=$((idx + 1))
+done
+if [ -z "$section" ] && [ "$(uci -q get network.br_lan.name)" = "br-lan" ]; then
+    section="br_lan"
+fi
+if [ -z "$section" ]; then
+    section=$(uci add network device)
+    uci set "network.$section.name"='br-lan'
+fi
+uci set "network.$section.type"='bridge'
+uci -q delete "network.$section.ports"
+uci add_list "network.$section.ports"='eth0'
 uci commit network
 uci -q delete ttyd.@ttyd[0].interface
 uci -q set dropbear.@dropbear[0].Interface=''
@@ -347,20 +377,12 @@ git clone --depth 1 -b kernel-6.1.y https://github.com/friendlyarm/sd-fuse_rk356
 INODES=$(( $(find "$WORK/rootfs" | wc -l) + 8192 ))
 MKE2FS="$WORK/sd-fuse/tools/mke2fs"
 [ -x "$MKE2FS" ] || MKE2FS="$WORK/sd-fuse/tools/$(uname -m)/mke2fs"
-# FriendlyElec's mke2fs 1.45.4 segfaults while copying into a 5 GiB image.
-# Make the official 1280 MiB filesystem, then grow it. Features stay intact.
+# Keep the official 1280 MiB rootfs. Extra inodes cover injected packages.
 MKE2FS_CONFIG="$WORK/sd-fuse/tools/mke2fs.conf" \
     "$MKE2FS" -0 -E android_sparse -t ext4 -L rootfs -M /root -b 4096 \
-    -N "$INODES" -d "$WORK/rootfs" "$IMGDIR/rootfs.img" 327680
+    -N "$INODES" -d "$WORK/rootfs" "$IMGDIR/rootfs.img" "$ROOTFS_BLOCKS"
 
-echo "r3swrt: grow rootfs filesystem to 5 GiB"
-simg2img "$IMGDIR/rootfs.img" "$WORK/rootfs.raw"
-truncate -s $((ROOTFS_BLOCKS * 4096)) "$WORK/rootfs.raw"
-resize2fs "$WORK/rootfs.raw"
-img2simg "$WORK/rootfs.raw" "$IMGDIR/rootfs.img"
-rm -f "$WORK/rootfs.raw"
-
-echo "r3swrt: check repacked rootfs is 5 GiB and still sparse"
+echo "r3swrt: check repacked rootfs is the official 1280 MiB and still sparse"
 python3 - "$IMGDIR/rootfs.img" "$ROOTFS_BLOCKS" << 'PY'
 import struct, sys
 data = open(sys.argv[1], "rb").read(28)
@@ -376,7 +398,9 @@ echo "r3swrt: pack SD image from official kernel and U-Boot"
 # from there. Output lands in sd-fuse/out/.
 ln -sfn "$IMGDIR" "$WORK/sd-fuse/$IMGNAME"
 mkdir -p "$WORK/sd-fuse/out"
-# opt starts at 0xD46000 sectors. 8192 decimal MB leaves it about 1 GiB.
+# opt starts at 0xcc6000 sectors (6540 MiB). FriendlyWrt's default
+# RAW_SIZE_MB=4000 is too small for that layout; 8192 decimal MB leaves
+# about 1.2 GiB for opt in the packed image. First boot then grows opt.
 (
     cd "$WORK/sd-fuse"
     RAW_SIZE_MB=8192 SDFUSE_NONINTERACTIVE=y \
