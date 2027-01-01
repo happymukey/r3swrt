@@ -26,7 +26,22 @@ jobs:
         df -h /
 
     - name: Inject and pack
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: sudo -E bash scripts/build-official-rootfs.sh
+
+    - name: Record official base tag
+      run: |
+        tag="${OFFICIAL_BASE_TAG:-}"
+        if [ -z "$tag" ] && [ -f .official-work/official-base-tag.txt ]; then
+          tag="$(cat .official-work/official-base-tag.txt)"
+        fi
+        if [ -z "$tag" ]; then
+          echo "ERROR: official FriendlyWrt base tag was not resolved" >&2
+          exit 1
+        fi
+        echo "OFFICIAL_BASE_TAG=$tag" >> "$GITHUB_ENV"
+        echo "Official FriendlyWrt base: $tag"
 
     - name: Publish image
       uses: softprops/action-gh-release@v2
@@ -36,7 +51,7 @@ jobs:
         target_commitish: ${{ github.sha }}
         body: |
           Built from FriendlyElec images-R3S-Series-FriendlyWrt-25.12
-          (FriendlyWrt-2026-10-13). Kernel 6.1.141 and U-Boot are untouched.
+          (${{ env.OFFICIAL_BASE_TAG }}). Kernel 6.1.141 and U-Boot are untouched.
           Layout: 5 GiB rootfs, 1536 MiB userdata, opt:grow.
           Removed 10 unused official services. WireGuard moved to Services.
           OpenWrt 25.12.7 security patches: uhttpd, uhttpd-mod-ubus,
