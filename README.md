@@ -35,7 +35,7 @@ GitHub Actions 工作流 **Build r3swrt from official rootfs**
    （例如 minidlna 的媒体库、samba 的 avahi/dbus）。
    ttyd、Argon、eMMC、防火墙、Docker 相关包以及后续注入的
    OpenClash / Lucky / AdGuard Home 等不会被匹配。
-4. 写入首次启动网络默认值：WAN `eth0`，LAN `eth1`，LAN 地址 **`192.168.2.254`**
+4. 写入首次启动网络默认值：`br-lan` 桥接 `eth0`，LAN 地址 **`192.168.2.254/24`**；`wan` / `wan6` 使用 `eth1`（`dhcp` / `dhcpv6`）
 5. 预置 OpenClash Mihomo Smart 核心和 GeoIP / GeoSite
 6. `scripts/inject-prebuilt.sh` 从 ImmortalWrt `packages-25.12`
    （`aarch64_generic`）和锁定版本的 Lucky / Aurora apk 注入用户态。
@@ -94,6 +94,7 @@ sudo -E bash scripts/build-official-rootfs.sh
 ## 刷机与默认信息
 
 - 默认后台：`192.168.2.254`（友善官方默认 192.168.2.1）
+- 网口：LAN 为 `eth0`（`br-lan`），WAN 为 `eth1`
 - 账号：`root`，密码：`password` —— **首次登录立即修改**
 - 全量刷机：解压 `img.gz` 后写 TF 卡启动，或按友善官方 Wiki 用
   RKDevTool / eflasher 写 eMMC

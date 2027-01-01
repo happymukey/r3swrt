@@ -257,24 +257,49 @@ export R3SWRT_QEMU_ROOT="$WORK/rootfs"
 bash "$REPO/scripts/remove-official-services.sh" \
     "$WORK/rootfs" "$WORK/rootfs/usr/bin/apk"
 
-# First-boot network defaults: WAN eth0, LAN eth1 at 192.168.2.254.
+# First-boot network defaults: br-lan eth0 at 192.168.2.254, WAN eth1.
+# Official FriendlyWrt board.d maps the opposite way; this script runs
+# after board detection and bridge migration so it can override them.
 mkdir -p "$WORK/rootfs/etc/uci-defaults"
 cat > "$WORK/rootfs/etc/uci-defaults/99-r3swrt-network" << 'EOF'
 #!/bin/sh
 uci set network.wan=interface
-uci set network.wan.device='eth0'
+uci set network.wan.device='eth1'
 uci set network.wan.proto='dhcp'
 uci set network.wan6=interface
-uci set network.wan6.device='eth0'
+uci set network.wan6.device='eth1'
 uci set network.wan6.proto='dhcpv6'
-section=$(uci show network | awk -F '[.=]' '/\.@?device\[[0-9]+\]\.name=.br-lan.$/ {print $2; exit}')
-if [ -n "$section" ]; then
-    uci -q delete "network.$section.ports"
-    uci add_list "network.$section.ports"='eth1'
-fi
+
+# LAN must sit on br-lan even if board.d left lan bound to a raw ethernet
+# device or the br-lan device section is missing.
+uci set network.lan=interface
+uci set network.lan.device='br-lan'
 uci set network.lan.proto='static'
 uci set network.lan.netmask='255.255.255.0'
 uci set network.lan.ipaddr='192.168.2.254'
+uci -q delete network.lan.ifname
+uci -q delete network.lan.type
+
+section=""
+idx=0
+while uci -q get "network.@device[$idx]" >/dev/null; do
+    name=$(uci -q get "network.@device[$idx].name")
+    if [ "$name" = "br-lan" ]; then
+        section="@device[$idx]"
+        break
+    fi
+    idx=$((idx + 1))
+done
+if [ -z "$section" ] && [ "$(uci -q get network.br_lan.name)" = "br-lan" ]; then
+    section="br_lan"
+fi
+if [ -z "$section" ]; then
+    section=$(uci add network device)
+    uci set "network.$section.name"='br-lan'
+fi
+uci set "network.$section.type"='bridge'
+uci -q delete "network.$section.ports"
+uci add_list "network.$section.ports"='eth0'
 uci commit network
 uci -q delete ttyd.@ttyd[0].interface
 uci -q set dropbear.@dropbear[0].Interface=''

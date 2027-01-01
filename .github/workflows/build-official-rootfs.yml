@@ -62,7 +62,7 @@ jobs:
           Removed 10 unused official services. WireGuard moved to Services.
           OpenWrt 25.12.7 security patches: uhttpd, uhttpd-mod-ubus,
           dnsmasq-full, odhcpd-ipv6only.
-          LAN is 192.168.2.254.
+          LAN is br-lan on eth0 at 192.168.2.254; WAN/WAN6 is eth1.
         files: artifact/*
         prerelease: true
       env:
