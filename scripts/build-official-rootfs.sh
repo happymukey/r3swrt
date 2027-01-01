@@ -678,7 +678,12 @@ if abs(userdata_mib - expected_userdata) > 0.1:
     )
 if by_name["opt"][0] <= by_name["userdata"][1]:
     raise SystemExit("opt does not start after userdata")
-print(f"GPT rootfs {rootfs_mib:.0f} MiB, userdata {userdata_mib:.0f} MiB, opt present")
+opt_mib = by_name["opt"][2]
+if opt_mib < 256:
+    raise SystemExit(
+        f"opt GPT size is {opt_mib:.1f} MiB, expected >= 256 MiB"
+    )
+print(f"GPT rootfs {rootfs_mib:.0f} MiB, userdata {userdata_mib:.0f} MiB, opt {opt_mib:.0f} MiB")
 for name, first, last, size in parts:
     print(f"  {name}: LBA {first}-{last} ({size:.1f} MiB)")
 PY

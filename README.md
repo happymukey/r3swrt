@@ -31,7 +31,7 @@ GitHub Actions 工作流 **Build r3swrt from official rootfs**
    及其 LuCI / i18n 包：Aria2、动态 DNS、硬盘休眠、带宽监控、Watchcat、Adblock、
    miniDLNA、网络共享（samba4 / ksmbd / wsdd2）、SmartDNS、UPnP，以及
    非中文 `luci-i18n-*` 多语言包、无用的 Wi-Fi 守护/固件（保留板载有线 `r8169-firmware`）、
-   PPP/3G/QMI/Mesh、SQM、`owut`/`strace` 与多余主题（保留 `bootstrap`）。
+   PPP/3G/QMI/Mesh、SQM、`owut`/`strace` 与多余主题（含 Argon，保留 `bootstrap`）。
    `ppp` / `ppp-mod-pppoe` 会卸载；`luci-proto-ppp` 因 `luci-light` 硬依赖而保留，
    但会删掉它提供的 LuCI 协议前端文件（`pppoe.js` / `ppp.js` / `pppoa.js` / `pptp.js` / `l2tp.js`），
    避免界面出现不可用的 PPPoE/PPP 选项。
@@ -41,12 +41,13 @@ GitHub Actions 工作流 **Build r3swrt from official rootfs**
    网络工具 `ip-full`、`tc-tiny`、`iptables-nft`、`xtables-nft` 以及
    `gawk` / `coreutils-sort` 会保留，避免 `/sbin/ip`、`/sbin/tc`、`/usr/sbin/iptables`、
    `/usr/bin/awk`、`/usr/bin/sort` 变成悬空符号链接。
-   ttyd、统计（`luci-app-statistics`/`collectd`）、Argon、eMMC、防火墙、Docker 相关包以及后续注入的
+   ttyd、统计（`luci-app-statistics`/`collectd`）、Alpha、eMMC、防火墙、Docker 相关包以及后续注入的
    OpenClash / Lucky / AdGuard Home 等不会被匹配。
 4. 写入首次启动网络默认值：`br-lan` 桥接 `eth0`，LAN 地址 **`192.168.2.254/24`**；`wan` / `wan6` 使用 `eth1`（`dhcp` / `dhcpv6`）
 5. 确认官方内核为 6.1.x、OpenWrt 系列为 25.12 后：仅在 `kmod-inet-diag` 未安装且内核树确含 `inet_diag.ko*` 时生成匹配版本的假包；预置 OpenClash Mihomo Smart 核心和 GeoIP / GeoSite；克隆 `sd-fuse_rk3566` 的 `kernel-6.1.y` 分支
 6. `scripts/inject-prebuilt.sh` 从 ImmortalWrt `packages-25.12`
-   （`aarch64_generic`）和锁定版本的 Lucky / Aurora apk 注入用户态。
+   （`aarch64_generic`）以及锁定 SHA-256 的 **Lucky 3.8.1**（`FloatingDream528/luci-app-lucky`）、
+   **Alpha 主题 3.9.7-beta2**（`derisamedia/luci-theme-alpha`）与 Aurora 主题 apk 注入用户态。
    官方 rootfs 路径下不做版本钉死，但注入后审计包清单：只许新增，不许替换底包。
 7. `scripts/upgrade-security-packages.sh` 按 OpenWrt 25.12.7
    （2026-12-21）公告升级已安装的用户态包：`uhttpd` /
@@ -75,9 +76,9 @@ GitHub Actions 工作流 **Build r3swrt from official rootfs**
 |---|---|---|
 | OpenClash | `luci-app-openclash` + Ruby 依赖，核心/Geo 预置 | ImmortalWrt 25.12 源 + vernesong 核心 |
 | AdGuard Home | `adguardhome` + `luci-app-adguardhome` | ImmortalWrt 25.12 源 |
-| Lucky | `lucky` + `luci-app-lucky` | wukongdaily/apk 锁定版本 + sha256 |
+| Lucky | `lucky-3.8.1` + `luci-app-lucky-3.8.1` + 中文包 | `FloatingDream528/luci-app-lucky` Release + sha256 |
 | WireGuard | 官方内核已带 `wireguard.ko`；`wireguard-tools` / `luci-proto-wireguard` 预编译 | 官方镜像 + ImmortalWrt 源 |
-| 其它 | Aurora/Argon 主题（不含配置插件）、rtp2httpd、vlmcsd、ttyd、git、vim 等 | ImmortalWrt 源 + 锁定 apk |
+| 其它 | **Alpha 3.9.7-beta2**（含配置插件）、Aurora 主题、rtp2httpd、vlmcsd、ttyd、git、vim 等（已移除 Argon） | ImmortalWrt 源 + 锁定 apk |
 
 软件源只用 ImmortalWrt `packages-25.12`，不叠加 OpenWrt 官方源。
 安全补丁步骤也从该源取 `uhttpd`、`dnsmasq`、`odhcpd` 的 25.12.7 修复版本。
