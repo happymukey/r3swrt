@@ -60,20 +60,20 @@ export R3SWRT_QEMU_ROOT="$WORK/rootfs"
 bash "$REPO/scripts/remove-official-services.sh" \
     "$WORK/rootfs" "$WORK/rootfs/usr/bin/apk"
 
-# First-boot network defaults: WAN eth1, LAN eth0 at 192.168.2.254.
+# First-boot network defaults: WAN eth0, LAN eth1 at 192.168.2.254.
 mkdir -p "$WORK/rootfs/etc/uci-defaults"
 cat > "$WORK/rootfs/etc/uci-defaults/99-r3swrt-network" << 'EOF'
 #!/bin/sh
 uci set network.wan=interface
-uci set network.wan.device='eth1'
+uci set network.wan.device='eth0'
 uci set network.wan.proto='dhcp'
 uci set network.wan6=interface
-uci set network.wan6.device='eth1'
+uci set network.wan6.device='eth0'
 uci set network.wan6.proto='dhcpv6'
 section=$(uci show network | awk -F '[.=]' '/\.@?device\[[0-9]+\]\.name=.br-lan.$/ {print $2; exit}')
 if [ -n "$section" ]; then
     uci -q delete "network.$section.ports"
-    uci add_list "network.$section.ports"='eth0'
+    uci add_list "network.$section.ports"='eth1'
 fi
 uci set network.lan.proto='static'
 uci set network.lan.netmask='255.255.255.0'
