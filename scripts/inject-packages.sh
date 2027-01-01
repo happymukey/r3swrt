@@ -90,18 +90,37 @@ if [ ! -f friendlywrt/files/etc/openclash/core/clash_meta ]; then
     echo "r3swrt: OpenClash smart core + Geo data preinstalled"
 fi
 
-# Default LAN address 192.168.2.254, same as AutoBuildImmortalWrt
-# friendly branch (its 99-custom.sh default). FriendlyWrt stock is
-# 192.168.2.1; only the address changes, network layout stays official.
+# Network defaults from AutoBuildImmortalWrt friendly branch
+# (its 99-custom.sh): R3S WAN=eth1, LAN=eth0 on br-lan, LAN address
+# 192.168.2.254 (FriendlyWrt stock is 192.168.2.1). Hardware layer
+# (kernel, DTS, drivers) stays FriendlyArm official.
 mkdir -p friendlywrt/files/etc/uci-defaults
-cat > friendlywrt/files/etc/uci-defaults/99-r3swrt-lan-ip <<'EOF'
+cat > friendlywrt/files/etc/uci-defaults/99-r3swrt-network <<'EOF'
 #!/bin/sh
+# WAN / LAN mapping for NanoPi R3S, as friendly branch
+uci set network.wan=interface
+uci set network.wan.device='eth1'
+uci set network.wan.proto='dhcp'
+uci set network.wan6=interface
+uci set network.wan6.device='eth1'
+uci set network.wan6.proto='dhcpv6'
+section=$(uci show network | awk -F '[.=]' '/\.@?device\[[0-9]+\]\.name=.br-lan.$/ {print $2; exit}')
+if [ -n "$section" ]; then
+    uci -q delete "network.$section.ports"
+    uci add_list "network.$section.ports"='eth0'
+fi
+uci set network.lan.proto='static'
+uci set network.lan.netmask='255.255.255.0'
 uci set network.lan.ipaddr='192.168.2.254'
 uci commit network
+# ttyd / SSH reachable on all interfaces, as friendly branch
+uci -q delete ttyd.@ttyd[0].interface
+uci -q set dropbear.@dropbear[0].Interface=''
+uci commit
 exit 0
 EOF
-chmod 755 friendlywrt/files/etc/uci-defaults/99-r3swrt-lan-ip
-echo "r3swrt: default LAN IP 192.168.2.254 (friendly branch)"
+chmod 755 friendlywrt/files/etc/uci-defaults/99-r3swrt-network
+echo "r3swrt: friendly-branch network defaults (WAN eth1, LAN eth0, 192.168.2.254)"
 
 # --- package selection ------------------------------------------------------
 # $R3SWRT_ROOT is the r3swrt repository checkout (set by the workflow).
