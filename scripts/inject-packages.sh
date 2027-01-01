@@ -29,14 +29,22 @@ sed -i -e 's/CONFIG_SDK=y/# CONFIG_SDK is not set/g' configs/rockchip/01-nanopi
 # the LLVM BPF toolchain and unused default userspace packages are pruned;
 # R3S drivers and selected packages are unaffected. Hardware bottom layer
 # (kernel, U-Boot, DTS, device config) is not touched.
+#
+# FriendlyWrt master-v25.12 configs/rockchip/01-nanopi enables the ten
+# user-disabled services as CONFIG_PACKAGE_<name>=y. Deleting those lines
+# is not enough: configs/07-r3swrt then forces "# ... is not set", and
+# verify-config.sh fails the build if defconfig selected any of them.
 PRUNE_PKGS=(
-    adblock aria2 aria2-openssl collectd ddns-scripts ddns-scripts-services
-    hd-idle minidlna miniupnpd miniupnpd-nftables nlbwmon samba4-libs
-    samba4-server smartdns sqm-scripts vsftpd watchcat
+    adblock aria2 aria2-openssl ariang luci-app-ariang webui-aria2
+    collectd ddns-scripts ddns-scripts-services
+    hd-idle minidlna miniupnpd miniupnpd-nftables miniupnpd-iptables
+    nlbwmon samba4-libs samba4-server samba4-client samba4-admin samba4-utils
+    ksmbd-server ksmbd-avahi-service ksmbd-hotplug kmod-fs-ksmbd wsdd2
+    smartdns sqm-scripts vsftpd watchcat
     luci-app-adblock luci-app-aria2 luci-app-commands luci-app-ddns
     luci-app-hd-idle luci-app-minidlna luci-app-nlbwmon luci-app-samba4
-    luci-app-smartdns luci-app-sqm luci-app-statistics luci-app-upnp
-    luci-app-watchcat luci-theme-material luci-theme-openwrt-2020
+    luci-app-ksmbd luci-app-smartdns luci-app-sqm luci-app-statistics
+    luci-app-upnp luci-app-watchcat luci-theme-material luci-theme-openwrt-2020
     luci-app-ttyd ttyd openssh-sftp-server git git-http
     vim-full vim-runtime iperf iperf3 coremark qrencode
 )
@@ -45,6 +53,11 @@ if [ -f configs/rockchip/01-nanopi ]; then
         sed -i -E "/^CONFIG_PACKAGE_${pkg}(=y| is not set)?$/d" configs/rockchip/01-nanopi
         sed -i -E "/^# CONFIG_PACKAGE_${pkg} is not set$/d" configs/rockchip/01-nanopi
     done
+    # Family prefixes: ddns-scripts*, samba4*, ksmbd*, miniupnpd*, aria2*,
+    # plus LuCI apps / i18n that 01-nanopi or defconfig may attach.
+    sed -i -E '/^#? ?CONFIG_PACKAGE_(aria2|ariang|webui-aria2|ddns-scripts|hd-idle|nlbwmon|watchcat|adblock|minidlna|samba4|ksmbd|kmod-fs-ksmbd|smartdns|miniupnpd|wsdd2)([=[:space:]-]|$)/d' configs/rockchip/01-nanopi
+    sed -i -E '/^#? ?CONFIG_PACKAGE_luci-app-(aria2|ariang|ddns|hd-idle|nlbwmon|watchcat|adblock|minidlna|samba4|ksmbd|smartdns|upnp)(=y| is not set)?$/d' configs/rockchip/01-nanopi
+    sed -i -E '/^#? ?CONFIG_PACKAGE_luci-i18n-(aria2|ariang|ddns|hd-idle|nlbwmon|watchcat|adblock|minidlna|samba4|ksmbd|smartdns|upnp)-/d' configs/rockchip/01-nanopi
     sed -i -E '/^#? ?CONFIG_PACKAGE_collectd-mod-/d' configs/rockchip/01-nanopi
     sed -i -E '/^CONFIG_ALL_KMODS=y$/d' configs/rockchip/01-nanopi
     sed -i -E '/^CONFIG_ALL_NONSHARED=y$/d' configs/rockchip/01-nanopi

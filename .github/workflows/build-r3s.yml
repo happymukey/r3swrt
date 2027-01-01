@@ -7,7 +7,8 @@ name: Build r3swrt (NanoPi R3S)
 # is taken unchanged from friendlyarm/friendlywrt_manifests rk3566.xml.
 # The only additions are scripts/inject-packages.sh and
 # configs/07-r3swrt (OpenClash, AdGuard Home, Lucky, WireGuard,
-# OpenVPN server).
+# OpenVPN server). Aria2, DDNS, hd-idle, nlbwmon, watchcat, adblock,
+# miniDLNA, Samba/ksmbd, SmartDNS and UPnP stay disabled.
 
 on:
   workflow_dispatch:
@@ -143,6 +144,11 @@ jobs:
           exit 1
         fi
         ccache -s || true
+
+    - name: Verify excluded services are absent from compiled rootfs
+      run: |
+        bash scripts/verify-config.sh --rootfs \
+          project/friendlywrt/build_dir/target-aarch64_generic_musl/root-rockchip
 
     - name: Trim ccache
       if: always()
@@ -308,6 +314,11 @@ jobs:
         bash scripts/inject-prebuilt.sh \
           project/friendlywrt/build_dir/target-aarch64_generic_musl/root-rockchip \
           project/friendlywrt/staging_dir/host/bin/apk
+
+    - name: Verify excluded services stayed out after injection
+      run: |
+        bash scripts/verify-config.sh --rootfs \
+          project/friendlywrt/build_dir/target-aarch64_generic_musl/root-rockchip
 
     - name: Compile uboot and kernel
       run: |
