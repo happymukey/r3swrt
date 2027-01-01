@@ -144,7 +144,7 @@ PY
 is_keep_pkg() {
     case "$1" in
         ttyd|luci-app-ttyd|luci-i18n-ttyd-zh-cn|\
-        luci-theme-argon|luci-theme-aurora|luci-theme-bootstrap|\
+        luci-theme-alpha|luci-app-alpha-config|luci-theme-aurora|luci-theme-bootstrap|\
         luci-app-openclash|luci-app-adguardhome|adguardhome|\
         luci-app-lucky|lucky|luci-i18n-lucky-zh-cn|\
         luci-app-rtp2httpd|luci-i18n-rtp2httpd-zh-cn|rtp2httpd|\
@@ -229,7 +229,8 @@ is_target_pkg() {
         luci-proto-3g|luci-proto-qmi|batctl-default)
             return 0
             ;;
-        owut|strace|luci-theme-material|luci-theme-openwrt-2020)
+        owut|strace|luci-theme-material|luci-theme-openwrt-2020|\
+        luci-theme-argon|luci-app-argon-config|luci-i18n-argon-config|luci-i18n-argon-config-*)
             return 0
             ;;
         luci-i18n-*-zh-cn)
@@ -308,6 +309,9 @@ cleanup_leftovers() {
         www/luci-static/resources/view/sqm.js
         usr/share/luci/menu.d/luci-proto-3g.json
         usr/share/luci/menu.d/luci-proto-qmi.json
+        etc/config/argon usr/share/argon
+        usr/share/luci/menu.d/luci-app-argon-config.json
+        usr/share/rpcd/acl.d/luci-app-argon-config.json
         usr/lib/lua/luci/model/network/proto_ppp.lua
         usr/lib/lua/luci/model/network/proto_pppossh.lua
         www/luci-static/resources/protocol/ppp.js
@@ -397,6 +401,7 @@ def is_target(name):
         "rtl8822be-firmware", "rtl8822ce-firmware",
         "ppp", "luci-proto-3g", "luci-proto-qmi", "batctl-default",
         "owut", "strace", "luci-theme-material", "luci-theme-openwrt-2020",
+        "luci-theme-argon", "luci-app-argon-config",
     }
     if name in exact:
         return True
@@ -412,6 +417,7 @@ def is_target(name):
         "luci-i18n-nlbwmon-", "luci-i18n-watchcat-", "luci-i18n-adblock-",
         "luci-i18n-minidlna-", "luci-i18n-samba4-", "luci-i18n-ksmbd-",
         "luci-i18n-smartdns-", "luci-i18n-upnp-", "luci-i18n-sqm-",
+        "luci-i18n-argon-config-",
     )
     return name.startswith(prefixes)
 
@@ -423,7 +429,7 @@ def is_protected(name):
         "kernel", "libc", "busybox", "base-files", "procd", "netifd",
         "ubus", "ubusd", "uci", "firewall4", "dnsmasq", "dnsmasq-full",
         "dropbear", "luci", "luci-base", "luci-light", "luci-ssl-openssl", "block-mount",
-        "ttyd", "luci-app-ttyd", "luci-theme-argon", "luci-theme-bootstrap",
+        "ttyd", "luci-app-ttyd", "luci-theme-alpha", "luci-app-alpha-config", "luci-theme-bootstrap",
         "wireguard-tools", "luci-proto-wireguard", "luci-proto-ppp",
         "ip-full", "tc-tiny", "iptables-nft", "xtables-nft",
         "gawk", "coreutils-sort",
@@ -599,7 +605,7 @@ done < "$WORK/keepers-present.txt"
 
 for menu in luci-app-aria2 luci-app-ddns luci-app-hd-idle luci-app-nlbwmon \
     luci-app-watchcat luci-app-adblock luci-app-minidlna luci-app-samba4 \
-    luci-app-ksmbd luci-app-smartdns luci-app-upnp luci-app-sqm; do
+    luci-app-ksmbd luci-app-smartdns luci-app-upnp luci-app-sqm luci-app-argon-config; do
     if [ -e "$ROOTFS/usr/share/luci/menu.d/${menu}.json" ]; then
         echo "ERROR: LuCI menu still present: ${menu}.json" >&2
         leftover=1

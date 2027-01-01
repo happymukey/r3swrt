@@ -5,9 +5,11 @@
 # rootfs. Tier 1 (extra LuCI/Go packages) and tier 2 (non-essential
 # default userspace) are installed from prebuilt .apk feeds:
 #   - ImmortalWrt packages-25.12 feed only (openclash, adguardhome,
-#     rtp2httpd, vlmcsd, argon, ruby, ...)
-#   - pinned local .apk files for lucky + aurora (not in that feed),
-#     version-locked to a wukongdaily/apk commit with sha256 checks.
+#     rtp2httpd, vlmcsd, ruby, ...)
+#   - pinned local .apk files for Lucky 3.8.1 (FloatingDream528/luci-app-lucky),
+#     Alpha theme 3.9.7-beta2 + alpha-config (derisamedia/luci-theme-alpha),
+#     and aurora (wukongdaily/apk), all verified by sha256.
+# Argon theme/config is intentionally excluded (removed in remove-official-services.sh).
 # Kernel, U-Boot, rkbin and kmods stay on the vendor 6.1 image and
 # are never pulled from upstream feeds (those are built for kernel 6.12).
 #
@@ -90,7 +92,6 @@ echo "r3swrt: no local package indexes (official rootfs, series=$OPENWRT_SERIES)
 FEED_PACKAGES="
 luci-app-openclash ruby ruby-yaml
 adguardhome luci-app-adguardhome
-luci-theme-argon
 luci-app-rtp2httpd luci-i18n-rtp2httpd-zh-cn
 luci-app-vlmcsd luci-i18n-vlmcsd-zh-cn
 wireguard-tools luci-proto-wireguard
@@ -108,18 +109,38 @@ for pkg in $FEED_PACKAGES; do
     fi
 done
 
+# Lucky 3.8.1 zip (FloatingDream528/luci-app-lucky) — matches live 3.x config format.
+LUCKY_ZIP_URL="https://github.com/FloatingDream528/luci-app-lucky/releases/download/lucky-3.8.1/lucky-3.8.1-aarch64_generic.zip"
+LUCKY_ZIP_SHA256="badacf0e567b415283a9b5c63f984ccf443352c50ce5bc42733d18f22945bfdf"
+LUCKY_APKS="
+lucky-3.8.1.apk bb7faa109f909a10e866fc333f8dc6a218828571c12cfa6be6d68bc1e7c06845
+luci-app-lucky-3.8.1.apk b329852992e3a3a12307814580d37bd799bfa50db7c7fb9b97265dc36ab413df
+luci-i18n-lucky-zh-cn-26.339.07836~2bf41d8.apk bf48c0a37820a4bf08f3a16c2528a4b48d54384e552c7c6b99eb01f88a5d4c2a
+"
+
 # Pinned local packages: filename sha256 url
 PINNED="
-lucky-2.27.2-r1.apk 74a412c96af7b1fcd9d14485393a294353c91aa14ae41ae9cfcb7ab7b8ae4389 https://raw.githubusercontent.com/wukongdaily/apk/3afe3eff1c59757d41df99496ec808a86518ce25/run/arm64/lucky/lucky-2.27.2-r1.apk
-luci-app-lucky-3.0.3-r15.apk a205d32cd33d6b660e322f14627dd7cd1c68bb4f761dcf808937ce8a8644830b https://raw.githubusercontent.com/wukongdaily/apk/3afe3eff1c59757d41df99496ec808a86518ce25/run/arm64/lucky/luci-app-lucky-3.0.3-r15.apk
-luci-i18n-lucky-zh-cn.apk c3d424234c866416b41a249b8907111a5892dcbd534acc25922bf309aa60b692 https://raw.githubusercontent.com/wukongdaily/apk/3afe3eff1c59757d41df99496ec808a86518ce25/run/arm64/lucky/luci-i18n-lucky-zh-cn-26.021.55893%7E28c17bc.apk
+luci-theme-alpha-3.9.7_beta2-r10.apk 05363d9724b105520037d3ea22212e30325d7a4af7ebee3a02c404da1559690b https://github.com/derisamedia/luci-theme-alpha/releases/download/3.9.7-beta2/luci-theme-alpha-3.9.7_beta2-r10.apk
+luci-app-alpha-config-2.1-r1.apk 229ffd890a355ddb4460d491d6b1ada707c631265a3d7316d7c54a556519d843 https://github.com/derisamedia/luci-theme-alpha/releases/download/3.9.7-beta2/luci-app-alpha-config-2.1-r1.apk
 luci-theme-aurora-0.11.0-r20260208.apk 0e07aeb2d47273d15d6d499e037dac74089ddd500d13c004e636efd86bebccca https://raw.githubusercontent.com/wukongdaily/apk/3afe3eff1c59757d41df99496ec808a86518ce25/run/arm64/aurora/luci-theme-aurora-0.11.0-r20260208.apk
 "
-# NOTE: aurora/argon theme *config* plugins are intentionally excluded
-# (user direction 2026-12-31); only the themes themselves are installed.
+# NOTE: Alpha config plugin IS intentionally installed; Argon theme/config is
+# intentionally excluded; Aurora config plugin is excluded.
 
-mkdir -p "$WORK/pkgs"
+mkdir -p "$WORK/pkgs" "$WORK/pkgs/lucky"
 LOCAL_FILES=()
+curl -fsSL --retry 5 --retry-delay 3 -o "$WORK/pkgs/lucky-3.8.1-aarch64_generic.zip" "$LUCKY_ZIP_URL"
+echo "$LUCKY_ZIP_SHA256  $WORK/pkgs/lucky-3.8.1-aarch64_generic.zip" | sha256sum -c - >/dev/null \
+    || { echo "ERROR: sha256 mismatch for lucky-3.8.1-aarch64_generic.zip" >&2; exit 1; }
+python3 -m zipfile -e "$WORK/pkgs/lucky-3.8.1-aarch64_generic.zip" "$WORK/pkgs/lucky"
+while read -r fname sha; do
+    [ -n "$fname" ] || continue
+    [ -f "$WORK/pkgs/lucky/$fname" ] || { echo "ERROR: missing $fname inside lucky zip" >&2; exit 1; }
+    echo "$sha  $WORK/pkgs/lucky/$fname" | sha256sum -c - >/dev/null \
+        || { echo "ERROR: sha256 mismatch for $fname" >&2; exit 1; }
+    LOCAL_FILES+=("$WORK/pkgs/lucky/$fname")
+    echo "r3swrt: pinned $fname verified"
+done <<< "$LUCKY_APKS"
 while read -r fname sha url; do
     [ -n "$fname" ] || continue
     curl -fsSL --retry 5 --retry-delay 3 -o "$WORK/pkgs/$fname" "$url"
