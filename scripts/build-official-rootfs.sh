@@ -134,9 +134,18 @@ git clone --depth 1 -b kernel-6.1.y https://github.com/friendlyarm/sd-fuse_rk356
 INODES=$(( $(find "$WORK/rootfs" | wc -l) + 8192 ))
 MKE2FS="$WORK/sd-fuse/tools/mke2fs"
 [ -x "$MKE2FS" ] || MKE2FS="$WORK/sd-fuse/tools/$(uname -m)/mke2fs"
+# FriendlyElec's mke2fs 1.45.4 segfaults while copying into a 5 GiB image.
+# Make the official 1280 MiB filesystem, then grow it. Features stay intact.
 MKE2FS_CONFIG="$WORK/sd-fuse/tools/mke2fs.conf" \
     "$MKE2FS" -0 -E android_sparse -t ext4 -L rootfs -M /root -b 4096 \
-    -N "$INODES" -d "$WORK/rootfs" "$IMGDIR/rootfs.img" "$ROOTFS_BLOCKS"
+    -N "$INODES" -d "$WORK/rootfs" "$IMGDIR/rootfs.img" 327680
+
+echo "r3swrt: grow rootfs filesystem to 5 GiB"
+simg2img "$IMGDIR/rootfs.img" "$WORK/rootfs.raw"
+truncate -s $((ROOTFS_BLOCKS * 4096)) "$WORK/rootfs.raw"
+resize2fs "$WORK/rootfs.raw"
+img2simg "$WORK/rootfs.raw" "$IMGDIR/rootfs.img"
+rm -f "$WORK/rootfs.raw"
 
 echo "r3swrt: check repacked rootfs is 5 GiB and still sparse"
 python3 - "$IMGDIR/rootfs.img" "$ROOTFS_BLOCKS" << 'PY'
