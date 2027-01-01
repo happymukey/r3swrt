@@ -72,7 +72,7 @@ OpenClash 只做分流，或反过来，不要两个同时劫持 53。
 
 1. Fork 本仓库（或把本仓库推到你自己的 GitHub 账号下，仓库名 `r3swrt`）
 2. 打开 Actions → **Build r3swrt from official rootfs** → Run workflow
-3. 等待完成（约 90 分钟上限，实际通常更短），固件发布到 Releases：
+3. 等待完成（约 5 分钟，超时上限 30 分钟），固件发布到 Releases：
    - `R3S-Series-r3swrt-official-25.12.img.gz`：TF 卡 / eMMC 全量镜像
    - `images-R3S-Series-r3swrt-official-25.12.tgz`：eMMC 升级包
    - `SHA256SUMS.txt`：校验和
