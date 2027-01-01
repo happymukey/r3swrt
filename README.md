@@ -60,14 +60,19 @@ GitHub Actions 工作流 **Build r3swrt from official rootfs**
    不替换 `libc`、`kernel`、`base-files` 或 kmod。官方镜像上的
    `busybox`（带友善的 `blkid`/`losetup`）和 `procd`（`sbin/init`）保持不动。
    官方预装的 `hostapd` / `wpa-supplicant` 会在第 3 步作为无用 Wi-Fi 守护卸载。
-8. `scripts/relocate-luci-wireguard.sh` 把 `luci-proto-wireguard` 的菜单
+8. `scripts/upgrade-safe-userspace.sh` 仅从官方 `base` / `packages` 源对
+   30 个白名单安全/加密/证书/CLI 包（OpenSSL、CA 根证书、curl、OpenSSH、
+   mbedTLS、nghttp2、zlib、BIND、bash、git、gzip、xz、iperf3、vim）执行
+   `--simulate` 预检 + 升级 + 前后版本审计 + 断链与 QEMU 运行检查，
+   确保刷完即少 30 个待升级项（直接降至约 88 项）。
+9. `scripts/relocate-luci-wireguard.sh` 把 `luci-proto-wireguard` 的菜单
    从状态页改到 **服务 → WireGuard**；并在 `/etc/apk/world` 中将
    `busybox`/`procd`/`procd-seccomp`/`procd-ujail`/`netifd` 锁死在官方版本，
    若其中任一包缺失则构建失败。同时注释掉 `distfeeds.list` 中不兼容的上游
    `targets/rockchip/armv8/packages` 源（该源提供面向 6.12 内核的 kmod /
    `base-files`，与友善 6.1 内核不合；`iptables-nft` 等工具已预装，不依赖该源）。
    若 `distfeeds.list` 或目标源行缺失，构建失败。
-9. 用友善官方 `sd-fuse` 重新打包 SD 镜像。`rootfs.img` 按官方 1280 MiB
+10. 用友善官方 `sd-fuse` 重新打包 SD 镜像。`rootfs.img` 按官方 1280 MiB
    重建（补足 inode，并确认仍是 sparse）。官方 `userdata.img` 仍是 200 MiB
    文件系统；首次启动时 FriendlyWrt 会把 overlay 扩到 `USERDATA_GIB`（默认 5 GiB）
    的 `userdata` 分区。`RAW_SIZE_MB` 按新的 `opt` 起始位置计算，默认布局下为 8192，
@@ -129,6 +134,7 @@ scripts/build-official-rootfs.sh             下载官方镜像、调整 userdat
 scripts/remove-official-services.sh          注入前卸载不用的预装服务
 scripts/inject-prebuilt.sh                   注入预编译 apk
 scripts/upgrade-security-packages.sh         升级 25.12.7 安全公告涉及的用户态包
+scripts/upgrade-safe-userspace.sh            升级 30 个白名单安全/加密/CLI 用户态包
 scripts/relocate-luci-wireguard.sh           把 WireGuard LuCI 菜单移到服务
 .gitignore                                   忽略构建产物
 ```

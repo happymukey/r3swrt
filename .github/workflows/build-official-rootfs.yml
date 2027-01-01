@@ -75,6 +75,7 @@ jobs:
           Removed 10 unused official services, non-zh-cn LuCI packs, unused Wi-Fi/PPP/3G/QMI/Mesh/SQM/owut/strace/extra themes incl. Argon (kept 统计/collectd). Preinstalled latest Lucky 3.x + Alpha + Aurora (Argon removed). GPT opt >= 256 MiB verified. luci-proto-ppp stays installed for luci-light; PPP LuCI protocol files are removed. Kept ip-full/tc-tiny/iptables-nft/xtables-nft. WireGuard moved to Services.
           OpenWrt 25.12.7 security patches: uhttpd, uhttpd-mod-ubus,
           dnsmasq-full, odhcpd-ipv6only.
+          Upgraded 30 allowlisted safe userspace packages (OpenSSL, CA certs, curl, OpenSSH, CLI tools).
           Core vendor packages pinned in /etc/apk/world; upstream target feed disabled.
           LAN is br-lan on eth0 at 192.168.2.254; WAN/WAN6 is eth1.
         files: artifact/*
