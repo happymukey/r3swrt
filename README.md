@@ -54,7 +54,7 @@ OpenClash 只做分流，或反过来，不要两个同时劫持 53。
 
 ## 刷机与默认信息
 
-- 默认后台：`192.168.2.1`（友善官方默认值）
+- 默认后台：`192.168.2.254`（与 AutoBuildImmortalWrt friendly 分支一致；友善官方默认 192.168.2.1）
 - 账号：`root`，密码：`password` —— **首次登录立即修改**
 - 全量刷机：解压 `img.gz` 后写 TF 卡启动，或按友善官方 Wiki 用
   RKDevTool / eflasher 写 eMMC
