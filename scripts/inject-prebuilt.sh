@@ -28,8 +28,17 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 apk_root() {
-    IPKG_INSTROOT="$ROOTFS" "$APK_BIN" --root "$ROOTFS" \
-        --no-cache --no-logfile --preserve-env "$@"
+    # R3SWRT_QEMU_ROOT is set when APK_BIN is the aarch64 apk from an
+    # official rootfs. qemu sees host paths, so --root and repositories
+    # stay on the runner filesystem.
+    if [ -n "${R3SWRT_QEMU_ROOT:-}" ]; then
+        IPKG_INSTROOT="$ROOTFS" qemu-aarch64-static -L "$R3SWRT_QEMU_ROOT" \
+            "$APK_BIN" --root "$ROOTFS" \
+            --no-cache --no-logfile --preserve-env "$@"
+    else
+        IPKG_INSTROOT="$ROOTFS" "$APK_BIN" --root "$ROOTFS" \
+            --no-cache --no-logfile --preserve-env "$@"
+    fi
 }
 
 # --- snapshot before -------------------------------------------------------
@@ -62,18 +71,41 @@ done < <(awk '
     /^V:/ && p != "" { v=$0; sub(/^V:[[:space:]]*/, "", v); print p "\t" v; p="" }
 ' "$INSTALLED_DB")
 echo "r3swrt: pinning ${#PINS[@]} compiled packages (base will not be upgraded)"
-[ "${#PINS[@]}" -gt 0 ] || { echo "ERROR: installed db had no packages to pin" >&2; exit 1; }
+if [ "${R3SWRT_OFFICIAL:-}" = 1 ]; then
+    # Official rootfs versions are not in the ImmortalWrt index. Pinning
+    # them makes the solver fail. `apk add` without --upgrade kept the
+    # base in a simulate against this image; the audit below still
+    # rejects any replacement.
+    PINS=()
+    echo "r3swrt: official rootfs, installing without version pins"
+else
+    [ "${#PINS[@]}" -gt 0 ] || { echo "ERROR: installed db had no packages to pin" >&2; exit 1; }
+fi
 
 # --- repositories ----------------------------------------------------------
 # Local indexes first: they contain the official FriendlyWrt build.
 # ImmortalWrt 25.12 after that, and no OpenWrt feed (a newer libubox /
 # ucode / ca-bundle there would fight the pinned base).
-# root-rockchip -> target-* -> build_dir -> friendlywrt
-FW_ROOT="$(cd "$ROOTFS/../../.." && pwd)"
-mapfile -t LOCAL_INDEXES < <(find "$FW_ROOT/bin" -name packages.adb | sort)
-[ "${#LOCAL_INDEXES[@]}" -gt 0 ] || { echo "ERROR: no compiled packages.adb under $FW_ROOT/bin" >&2; exit 1; }
+# root-rockchip -> target-* -> build_dir -> friendlywrt. An unpacked
+# official rootfs has no sibling bin/ of compiled indexes.
+LOCAL_INDEXES=()
+if [ "${R3SWRT_OFFICIAL:-}" != 1 ]; then
+    FW_ROOT=""
+    if [ -d "$ROOTFS/../../.." ]; then
+        FW_ROOT="$(cd "$ROOTFS/../../.." && pwd)"
+    fi
+    if [ -n "$FW_ROOT" ] && [ -d "$FW_ROOT/bin" ]; then
+        mapfile -t LOCAL_INDEXES < <(find "$FW_ROOT/bin" -name packages.adb | sort)
+    fi
+    if [ "${#LOCAL_INDEXES[@]}" -eq 0 ]; then
+        echo "ERROR: no compiled packages.adb under ${FW_ROOT:-<unset>}/bin" >&2
+        exit 1
+    fi
+fi
 {
-    printf '%s\n' "${LOCAL_INDEXES[@]}"
+    if [ "${#LOCAL_INDEXES[@]}" -gt 0 ]; then
+        printf '%s\n' "${LOCAL_INDEXES[@]}"
+    fi
     cat <<'EOF'
 https://downloads.immortalwrt.org/releases/packages-25.12/aarch64_generic/base/packages.adb
 https://downloads.immortalwrt.org/releases/packages-25.12/aarch64_generic/luci/packages.adb
@@ -82,8 +114,12 @@ https://downloads.immortalwrt.org/releases/packages-25.12/aarch64_generic/routin
 https://downloads.immortalwrt.org/releases/packages-25.12/aarch64_generic/telephony/packages.adb
 EOF
 } > "$WORK/repositories"
-echo "r3swrt: local package indexes:"
-printf '  %s\n' "${LOCAL_INDEXES[@]}"
+if [ "${#LOCAL_INDEXES[@]}" -gt 0 ]; then
+    echo "r3swrt: local package indexes:"
+    printf '  %s\n' "${LOCAL_INDEXES[@]}"
+else
+    echo "r3swrt: no local package indexes (official rootfs)"
+fi
 
 # Tier 1 + tier 2. Names already in the official rootfs are left pinned;
 # asking the feed for them as well conflicts with the pin (ca-bundle,
@@ -104,6 +140,12 @@ git git-http vim-full iperf3 coremark qrencode
 "
 REQUESTED=()
 for pkg in $FEED_PACKAGES; do
+    if [ "${R3SWRT_OFFICIAL:-}" = 1 ] && [[ "$pkg" == *openvpn* ]]; then
+        # ImmortalWrt openvpn 2.7 depends on kmod-ovpn-backports. The
+        # official 6.1 kernel has tun.ko and wireguard.ko, not ovpn.ko.
+        echo "r3swrt: skip $pkg (official kernel has no ovpn module)"
+        continue
+    fi
     if grep -qx "$pkg" "$INSTALLED_NAMES"; then
         echo "r3swrt: keep compiled $pkg"
     else
@@ -131,6 +173,13 @@ while read -r fname sha url; do
     LOCAL_FILES+=("$WORK/pkgs/$fname")
     echo "r3swrt: pinned $fname verified"
 done <<< "$PINNED"
+if [ -n "${R3SWRT_EXTRA_APKS:-}" ]; then
+    for extra in $R3SWRT_EXTRA_APKS; do
+        [ -f "$extra" ] || { echo "ERROR: extra apk missing: $extra" >&2; exit 1; }
+        LOCAL_FILES+=("$extra")
+        echo "r3swrt: extra apk $extra"
+    done
+fi
 
 # --- install ---------------------------------------------------------------
 # --allow-untrusted: feed indexes are signed but we do not ship the
