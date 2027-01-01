@@ -513,9 +513,61 @@ echo "r3swrt: upgrade userspace packages for OpenWrt 25.12.7 advisories"
 bash "$REPO/scripts/upgrade-security-packages.sh" \
     "$WORK/rootfs" "$WORK/rootfs/usr/bin/apk"
 
-echo "r3swrt: upgrade allowlisted safe userspace packages (TLS/CA/curl/OpenSSH/CLI)"
+echo "r3swrt: upgrade non-protected userspace packages from base/packages/luci/routing"
 bash "$REPO/scripts/upgrade-safe-userspace.sh" \
     "$WORK/rootfs" "$WORK/rootfs/usr/bin/apk"
+
+# luci-proto-ppp / luci-compat upgrades restore PPP LuCI frontends.
+# Keep those packages installed so luci / luci-light stay unbroken, but
+# drop the protocol UI files again after the userspace upgrade.
+echo "r3swrt: remove PPP LuCI frontend files restored by the userspace upgrade"
+PPP_LUCI_FILES=(
+    www/luci-static/resources/protocol/ppp.js
+    www/luci-static/resources/protocol/pppoe.js
+    www/luci-static/resources/protocol/pppoa.js
+    www/luci-static/resources/protocol/pptp.js
+    www/luci-static/resources/protocol/l2tp.js
+    usr/lib/lua/luci/model/network/proto_ppp.lua
+    usr/lib/lua/luci/model/network/proto_pppossh.lua
+)
+for rel in "${PPP_LUCI_FILES[@]}"; do
+    if [ -e "$WORK/rootfs/$rel" ] || [ -L "$WORK/rootfs/$rel" ]; then
+        rm -f "$WORK/rootfs/$rel"
+        echo "r3swrt: removed restored PPP frontend $rel"
+    fi
+done
+ppp_leftover=0
+for rel in "${PPP_LUCI_FILES[@]}"; do
+    if [ -e "$WORK/rootfs/$rel" ] || [ -L "$WORK/rootfs/$rel" ]; then
+        echo "ERROR: PPP frontend file still present after cleanup: $rel" >&2
+        ppp_leftover=1
+    fi
+done
+if [ "$ppp_leftover" -ne 0 ]; then
+    exit 1
+fi
+for pkg in luci-proto-ppp luci-compat luci luci-light luci-mod-system; do
+    if ! awk -v n="$pkg" '
+        /^P:/ { p=$0; sub(/^P:[[:space:]]*/, "", p); next }
+        /^V:/ && p == n { found=1; exit }
+        /^V:/ { p="" }
+        END { exit found ? 0 : 1 }
+    ' "$WORK/rootfs/lib/apk/db/installed"; then
+        echo "ERROR: required package missing after PPP cleanup: $pkg" >&2
+        exit 1
+    fi
+done
+if [ ! -f "$WORK/rootfs/www/luci-static/resources/view/system/flash.js" ] \
+    || ! grep -q 'emmc-tools' "$WORK/rootfs/www/luci-static/resources/view/system/flash.js"; then
+    echo "ERROR: luci-mod-system flash.js eMMC Tools redirect missing after upgrade" >&2
+    exit 1
+fi
+if find "$WORK/rootfs" -name '*.apk-new' | grep -q .; then
+    echo "ERROR: leftover *.apk-new files remain after userspace upgrade" >&2
+    find "$WORK/rootfs" -name '*.apk-new' >&2
+    exit 1
+fi
+echo "r3swrt: PPP LuCI frontend files absent; luci-proto-ppp/luci-compat/luci-mod-system kept"
 
 echo "r3swrt: move WireGuard LuCI menu to Services"
 bash "$REPO/scripts/relocate-luci-wireguard.sh" "$WORK/rootfs"
