@@ -641,20 +641,22 @@ from pathlib import Path
 
 img = Path(sys.argv[1])
 userdata_gib = int(sys.argv[2])
-data = img.read_bytes()
-# Protective MBR then GPT header at LBA 1.
-if data[510:512] != b"\x55\xaa":
-    raise SystemExit("packed image is missing a protective MBR")
-hdr = data[512:1024]
-if hdr[0:8] != b"EFI PART":
-    raise SystemExit("packed image is missing a GPT header")
-part_lba = struct.unpack_from("<Q", hdr, 72)[0]
-part_count = struct.unpack_from("<I", hdr, 80)[0]
-part_size = struct.unpack_from("<I", hdr, 84)[0]
+with img.open("rb") as fh:
+    mbr = fh.read(512)
+    hdr = fh.read(512)
+    # Protective MBR then GPT header at LBA 1.
+    if mbr[510:512] != b"\x55\xaa":
+        raise SystemExit("packed image is missing a protective MBR")
+    if hdr[0:8] != b"EFI PART":
+        raise SystemExit("packed image is missing a GPT header")
+    part_lba = struct.unpack_from("<Q", hdr, 72)[0]
+    part_count = struct.unpack_from("<I", hdr, 80)[0]
+    part_size = struct.unpack_from("<I", hdr, 84)[0]
+    fh.seek(part_lba * 512)
+    table = fh.read(part_count * part_size)
 parts = []
 for i in range(part_count):
-    off = part_lba * 512 + i * part_size
-    entry = data[off:off + part_size]
+    entry = table[i * part_size:(i + 1) * part_size]
     if entry[0:16] == b"\x00" * 16:
         continue
     first, last = struct.unpack_from("<QQ", entry, 32)
