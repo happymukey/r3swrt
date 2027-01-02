@@ -572,13 +572,17 @@ echo "r3swrt: PPP LuCI frontend files absent; luci-proto-ppp/luci-compat/luci-mo
 echo "r3swrt: move WireGuard LuCI menu to Services"
 bash "$REPO/scripts/relocate-luci-wireguard.sh" "$WORK/rootfs"
 
-echo "r3swrt: pin core vendor packages in /etc/apk/world and disable upstream target feed"
+echo "r3swrt: pin core vendor packages and luci-mod-system in /etc/apk/world and disable upstream target feed"
 python3 - "$WORK/rootfs/lib/apk/db/installed" "$WORK/rootfs/etc/apk/world" << 'PY'
 import sys
 from pathlib import Path
 
 installed_path, world_path = Path(sys.argv[1]), Path(sys.argv[2])
-pin_names = ("busybox", "procd", "procd-seccomp", "procd-ujail", "netifd")
+# luci-mod-system stays on the FriendlyElec flash.js eMMC Tools redirect.
+# The build protect-list already holds it back, but without a world pin a
+# later apk upgrade on the live router would pull upstream OpenWrt and
+# overwrite that file.
+pin_names = ("busybox", "procd", "procd-seccomp", "procd-ujail", "netifd", "luci-mod-system")
 versions = {}
 pkg = None
 for line in installed_path.read_text().splitlines():

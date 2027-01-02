@@ -81,13 +81,17 @@ GitHub Actions 工作流 **Build r3swrt from official rootfs**
    （含 `netifd`、`ucode*`、`rpcd*`、除 `luci-mod-system` 外的 `luci*`、
    库与 CLI 工具）自动升级。升级前 `--simulate` 只允许 `Upgrading`；
    升级后审计包集合、版本、保护文件、断链与 QEMU 运行，并确认保护名单之外
-   已无剩余可升级包。保护名单只用于本次构建命令，不写入 `/etc/apk/world`。
+   已无剩余可升级包。保护名单只用于本次构建命令，不把整份名单写入
+   `/etc/apk/world`。
    升级完成后再次删除被 `luci-proto-ppp` / `luci-compat` 写回的 7 个 PPP
    LuCI 前端文件，并清理 `*.apk-new`。
 9. `scripts/relocate-luci-wireguard.sh` 把 `luci-proto-wireguard` 的菜单
    从状态页改到 **服务 → WireGuard**；并在 `/etc/apk/world` 中将
-   `busybox`/`procd`/`procd-seccomp`/`procd-ujail`/`netifd` 锁死在官方版本，
-   若其中任一包缺失则构建失败。同时注释掉 `distfeeds.list` 中不兼容的上游
+   `busybox`/`procd`/`procd-seccomp`/`procd-ujail`/`netifd`/`luci-mod-system`
+   锁死在官方版本，若其中任一包缺失则构建失败。`luci-mod-system` 必须钉死，
+   否则路由器上执行 `apk upgrade` 会从上游 OpenWrt 覆盖友善定制的
+   `flash.js`（把固件刷写重定向到 eMMC Tools，保护 10 分区 eMMC 布局）。
+   同时注释掉 `distfeeds.list` 中不兼容的上游
    `targets/rockchip/armv8/packages` 源（该源提供面向 6.12 内核的 kmod /
    `base-files`，与友善 6.1 内核不合；`iptables-nft` 等工具已预装，不依赖该源）。
    若 `distfeeds.list` 或目标源行缺失，构建失败。
